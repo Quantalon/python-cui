@@ -44,7 +44,7 @@ from ._types import (
     WindowPlacement,
 )
 
-__version__ = "1.6.0.0"
+__version__ = "1.6.0.2"
 CUI_VERSION = "1.6.0"
 
 # Every enum and icon constant from CUI's headers: ThemeMode, Accent, Token,

@@ -1,11 +1,3 @@
-# PYCUI publish: a version tag is the release. The sdist is built and checked
-# first, then wheels for Windows and Linux on x86_64 are built and tested, and
-# the whole set is uploaded to PyPI in one step.
-#
-#   git tag v1.6.0.0 && git push origin v1.6.0.0
-#
-# The version in pyproject.toml is <cui version>.<bindings revision>, so a tag
-# must match it, and its first three numbers must match the vendored CUI.
 name: publish-to-pypi
 
 on:
