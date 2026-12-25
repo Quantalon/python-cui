@@ -32,8 +32,9 @@ def frame(ui: cui.UI) -> None:
 cui.App().run(frame, title="Hello", width=900, height=600)
 ```
 
-本机已编译通过并跑完测试。CUI 官方的示例应用已经移植到 `examples/` 下；每个示例既能开原生窗口，
-也能加 `--shot` 用软件渲染离屏输出 PNG（不需要窗口、X server 或 GPU）：
+本机已编译通过并跑完测试。CUI 官方的示例应用已经移植到 `examples/` 下；每个示例都是只依赖
+`cui` 的独立单文件程序，可以单独复制运行。除始终离屏渲染的 `components.py` 外，每个示例既能
+开原生窗口，也能加 `--shot` 用软件渲染离屏输出 PNG（不需要窗口、X server 或 GPU）：
 
 ```sh
 python examples/todo.py                       # 原生窗口
@@ -150,7 +151,7 @@ src/cui/
   _gen/COVERAGE.md   生成：哪些函数已封装、哪些留到下一阶段
 tools/gen_cui.py     生成器（libclang 解析 cui.h / cui_render.h / cui_app.h）
 tests/               pytest：转换、生命周期、离屏渲染、门面覆盖、生成物同步
-examples/            移植自 CUI/examples 的示例应用 + 共享的 _common.py 运行器
+examples/            移植自 CUI/examples 的独立单文件示例应用
 ```
 
 映射规则（由 `tools/gen_cui.py` 实现）：
@@ -209,7 +210,8 @@ $env:PYCUI_WINDOW_TESTS = "1"; python -m pytest tests -q   # 额外跑原生窗�
 
 默认测试全部离屏（`cui_sw_*` 软件渲染），不需要窗口、X server 或 GPU，CI 上稳定。
 `tests/test_examples.py` 会把 `examples/` 里的每个应用按 `--shot` 渲染一遍，检查它们没有
-异常且确实写出了 PNG；`tests/test_charts.py` 覆盖 canvas 回调、图表和事件轨。
+异常且确实写出了 PNG，并把每个示例单独复制到隔离目录运行以确认它不依赖其他示例文件；
+`tests/test_charts.py` 覆盖 canvas 回调、图表和事件轨。
 窗口测试需要一个可交互的桌面会话，因此用环境变量显式开启。
 
 ## 当前范围与已知限制

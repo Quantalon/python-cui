@@ -1,23 +1,43 @@
-"""Metrics dashboard, ported from CUI's ``examples/dashboard.c``.
+"""Metrics dashboard: sidebar, figures, charts and recent orders.
 
     python examples/dashboard.py
     python examples/dashboard.py --shot dev/out/dashboard.png
 
-A sidebar, a top bar, a strip of figures, a line chart, a donut and a table.
-Below 760 points the sidebar becomes a drawer sheet and the panels stack.
-
-The binding does not expose CUI's table sort pointer, so the table keeps the
-sample's own newest-first order and the search box filters it in Python.
+Below 760 points the sidebar becomes a drawer sheet and the panels stack.  The
+table keeps the sample's newest-first order; the search box filters it in
+Python because the binding does not expose CUI's table sort pointer.
 """
 
-from collections import namedtuple
+import argparse
+from pathlib import Path
 
 import cui
 
-from _common import BACKGROUND, DANGER, FOREGROUND, SUCCESS, SURFACE_MUTED, TEXT_SECONDARY, run
+BACKGROUND = cui.Color.token(cui.Token.BACKGROUND)
+FOREGROUND = cui.Color.token(cui.Token.FOREGROUND)
+SUCCESS = cui.Color.token(cui.Token.SUCCESS)
+SURFACE_MUTED = cui.Color.token(cui.Token.SURFACE_MUTED)
+TEXT_SECONDARY = cui.Color.token(cui.Token.TEXT_SECONDARY)
+
+WIDTH = 1360
+HEIGHT = 900
+ACCENT = cui.Accent.BLUE
 
 
-Order = namedtuple("Order", "id customer email date status tone amount")
+class Order:
+    __slots__ = ("id", "customer", "email", "date", "status", "tone", "amount")
+
+    def __init__(self, order_id, customer, email, date, status, tone, amount):
+        self.id = order_id
+        self.customer = customer
+        self.email = email
+        self.date = date
+        self.status = status
+        self.tone = tone
+        self.amount = amount
+
+    def matches(self, query):
+        return not query or query in self.customer or query in self.id
 
 
 ORDERS = (
@@ -45,17 +65,53 @@ LAST_YEAR = (24, 26, 27, 29, 31, 30, 34, 36, 35, 39, 41, 44)
 SOURCES = ("Search", "Direct", "Social", "Email")
 SOURCE_SHARE = (42, 26, 18, 14)
 
+# One row per range: (label, value, change) for revenue, orders, conversion,
+# and the refund rate.
+METRICS = (
+    (
+        ("Revenue", "$15,830", "+3.1% on last week"),
+        ("Orders", "318", "+1.9% on last week"),
+        ("Conversion", "4.3%", "+0.2 pts"),
+        ("Refund rate", "1.5%", "-0.2 pts, fewer returns"),
+    ),
+    (
+        ("Revenue", "$64,210", "+12.4% on October"),
+        ("Orders", "1,286", "+7.3% on October"),
+        ("Conversion", "4.1%", "+0.4 pts"),
+        ("Refund rate", "1.7%", "-0.6 pts, fewer returns"),
+    ),
+    (
+        ("Revenue", "$702,480", "+31.0% on last year"),
+        ("Orders", "14,903", "+22.6% on last year"),
+        ("Conversion", "3.8%", "+0.6 pts"),
+        ("Refund rate", "2.0%", "-0.3 pts, fewer returns"),
+    ),
+)
+
+ORDER_COLUMNS = (
+    cui.TableColumn("Order", cui.Size.px(90), cui.TextAlign.LEFT, True),
+    cui.TableColumn("Customer", cui.Size.FILL, cui.TextAlign.LEFT, True),
+    cui.TableColumn("Date", cui.Size.px(90), cui.TextAlign.LEFT, False),
+    cui.TableColumn("Status", cui.Size.px(120), cui.TextAlign.LEFT, True),
+    cui.TableColumn("Amount", cui.Size.px(110), cui.TextAlign.RIGHT, True),
+)
+
+COMMANDS = (
+    cui.Command("Create order", cui.Icon.PLUS, "Actions", "Ctrl N"),
+    cui.Command("Add customer", cui.Icon.USER_PLUS, "Actions", None),
+    cui.Command("Export report", cui.Icon.DOWNLOAD, "Actions", None),
+    cui.Command("Go to analytics", cui.Icon.CHART_BAR, "Navigation", None),
+)
+
 
 class State:
-    def __init__(self):
-        self.nav = 0
-        self.range = 1
-        self.search = ""
-        self.page = 0
-        self.selected = 0
-        self.dark = False
-        self.palette = False
-        self.drawer = False
+    nav = 0
+    period = 1
+    search = ""
+    page = 0
+    selected = 0
+    palette = False
+    drawer = False
 
 
 def compact(ui):
@@ -94,11 +150,9 @@ def topbar(ui, state):
                                placeholder="Search orders, customers")
             state.search = result.text
         ui.spacer()
-        mode = ui.get_theme_mode()
-        icon = cui.Icon.SUN if mode == cui.ThemeMode.DARK else cui.Icon.MOON
-        if ui.icon_button(icon, tooltip="Toggle theme"):
-            state.dark = mode != cui.ThemeMode.DARK
-            ui.set_theme(cui.ThemeMode.DARK if state.dark else cui.ThemeMode.LIGHT)
+        dark = ui.get_theme_mode() == cui.ThemeMode.DARK
+        if ui.icon_button(cui.Icon.SUN if dark else cui.Icon.MOON, tooltip="Toggle theme"):
+            ui.set_theme(cui.ThemeMode.LIGHT if dark else cui.ThemeMode.DARK)
         ui.icon_button(cui.Icon.BELL, tooltip="Notifications")
 
         def account_menu(menu_ui):
@@ -113,12 +167,12 @@ def topbar(ui, state):
                 placement=cui.Placement.BOTTOM_END, body=account_menu)
 
 
-def kpi(ui, label, value, change, good):
+def kpi(ui, label, value, change):
     with ui.column(width=cui.Size.grow(1), pad_x=22, gap=6):
         ui.text(label, size=13, color=TEXT_SECONDARY)
         # the figures roll when the range changes
         ui.number_roll(label, value, font=cui.DISPLAY, size=26)
-        ui.text(change, size=12, color=SUCCESS if good else DANGER)
+        ui.text(change, size=12, color=SUCCESS)
 
 
 def content(ui, state):
@@ -128,39 +182,22 @@ def content(ui, state):
         with ui.column(gap=4, width=cui.Size.FILL, min_width=220):
             ui.heading("Overview", level=2)
             ui.secondary("November 1 to 30, all channels")
-        state.range = ui.segmented("range", ("7 days", "30 days", "12 months"),
-                                   index=state.range, size=cui.ControlSize.SM)
+        state.period = ui.segmented("range", ("7 days", "30 days", "12 months"),
+                                    index=state.period, size=cui.ControlSize.SM)
         ui.button("Export", icon=cui.Icon.DOWNLOAD, size=cui.ControlSize.SM)
 
     # one strip of figures rather than four look-alike cards; the chart below
     # carries the trend
     with ui.card(dir=cui.Dir.ROW, gap=0, pad=0):
-        revenue = ("$15,830", "$64,210", "$702,480")
-        orders = ("318", "1,286", "14,903")
-        conversion = ("4.3%", "4.1%", "3.8%")
-        refunds = ("1.5%", "1.7%", "2.0%")
-        since = ("on last week", "on October", "on last year")
-        k = state.range
-        revenue_change = f"{'+31.0%' if k == 2 else '+12.4%' if k else '+3.1%'} {since[k]}"
-        orders_change = f"{'+22.6%' if k == 2 else '+7.3%' if k else '+1.9%'} {since[k]}"
         # without room for four figures in a strip, two per line and no hairlines
         room = ui.context.size[0] - (32 if narrow else 297)
         two = room < 720
         with ui.box(dir=cui.Dir.GRID if two else cui.Dir.ROW, columns=2, width=cui.Size.FILL,
                     gap=20 if two else 0, pad_y=4 if two else 0):
-            kpi(ui, "Revenue", revenue[k], revenue_change, True)
-            if not two:
-                ui.separator()
-            kpi(ui, "Orders", orders[k], orders_change, True)
-            if not two:
-                ui.separator()
-            kpi(ui, "Conversion", conversion[k],
-                "+0.6 pts" if k == 2 else "+0.4 pts" if k else "+0.2 pts", True)
-            if not two:
-                ui.separator()
-            kpi(ui, "Refund rate", refunds[k],
-                "-0.3 pts, fewer returns" if k == 2
-                else "-0.6 pts, fewer returns" if k else "-0.2 pts, fewer returns", True)
+            for index, (label, value, change) in enumerate(METRICS[state.period]):
+                if index and not two:
+                    ui.separator()
+                kpi(ui, label, value, change)
 
     with ui.row(gap=16, align=cui.Align.STRETCH, wrap=True, width=cui.Size.FILL):
         with ui.card(gap=16, width=cui.Size.grow(2), min_width=300):
@@ -186,18 +223,10 @@ def content(ui, state):
                 ui.text("Newest first", size=12, color=TEXT_SECONDARY)
             ui.button("View all", variant=cui.ButtonVariant.GHOST, icon_right=cui.Icon.ARROW_RIGHT,
                       size=cui.ControlSize.SM)
-        columns = (
-            cui.TableColumn("Order", cui.Size.px(90), cui.TextAlign.LEFT, True),
-            cui.TableColumn("Customer", cui.Size.FILL, cui.TextAlign.LEFT, True),
-            cui.TableColumn("Date", cui.Size.px(90), cui.TextAlign.LEFT, False),
-            cui.TableColumn("Status", cui.Size.px(120), cui.TextAlign.LEFT, True),
-            cui.TableColumn("Amount", cui.Size.px(110), cui.TextAlign.RIGHT, True),
-        )
-        with ui.table("orders", columns, selectable=True) as table:
+        with ui.table("orders", ORDER_COLUMNS, selectable=True) as table:
             if table.result:
                 for index, order in enumerate(ORDERS):
-                    if state.search and (state.search not in order.customer
-                                         and state.search not in order.id):
+                    if not order.matches(state.search):
                         continue
                     if table.row(state.selected == index):
                         state.selected = index
@@ -242,17 +271,40 @@ def frame(ui, state):
                           body=drawer_body)
     state.drawer = state.drawer and still_open
 
-    commands = (
-        cui.Command("Create order", cui.Icon.PLUS, "Actions", "Ctrl N"),
-        cui.Command("Add customer", cui.Icon.USER_PLUS, "Actions", None),
-        cui.Command("Export report", cui.Icon.DOWNLOAD, "Actions", None),
-        cui.Command("Go to analytics", cui.Icon.CHART_BAR, "Navigation", None),
-    )
-    chosen, state.palette = ui.command_palette(commands, open=state.palette)
+    chosen, state.palette = ui.command_palette(COMMANDS, open=state.palette)
     if chosen >= 0:
-        ui.toast(commands[chosen].title, tone=cui.Tone.SUCCESS)
+        ui.toast(COMMANDS[chosen].title, tone=cui.Tone.SUCCESS)
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="Run a PYCUI example.")
+    parser.add_argument("--shot", metavar="PNG", help="render offscreen to this PNG instead of opening a window")
+    parser.add_argument("--frames", type=int, default=3, help="frames rendered before the screenshot (default: 3)")
+    parser.add_argument("--dark", action="store_true", help="force the dark theme")
+    parser.add_argument("--light", action="store_true", help="force the light theme")
+    return parser.parse_args()
+
+
+def main():
+    args = parse_args()
+    state = State()
+    theme = cui.ThemeMode.DARK if args.dark else cui.ThemeMode.LIGHT
+    if args.shot:
+        path = Path(args.shot)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        context = cui.Context.create(renderer=cui.SoftwareRenderer(), theme=theme, accent=ACCENT)
+        context.set_viewport(WIDTH, HEIGHT, 1.0)
+        ui = cui.UI(context)
+        for _ in range(args.frames):
+            context.begin_frame()
+            frame(ui, state)
+            context.end_frame()
+        context.screenshot(str(path))
+        print(f"{context.draw_data()} -> {path}")
+        return
+    cui.App().run(lambda ui: frame(ui, state), title="Larkspur Dashboard", width=WIDTH, height=HEIGHT,
+                  theme=theme, accent=ACCENT)
 
 
 if __name__ == "__main__":
-    raise SystemExit(run(frame, State(), title="Larkspur Dashboard", width=1360, height=900,
-                          accent=cui.Accent.BLUE))
+    main()

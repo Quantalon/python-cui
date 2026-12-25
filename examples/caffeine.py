@@ -11,11 +11,11 @@ instrument components together: a dot-matrix chart with annotations, an event
 track under it, readouts and a dot-matrix display.
 """
 
+import argparse
 import math
+from pathlib import Path
 
 import cui
-
-from _common import BACKGROUND, TEXT_MUTED, run
 
 MAX_CUPS = 12
 SAMPLES = 145  # every 10 minutes from 06:00 to 06:00
@@ -25,6 +25,11 @@ BEDTIME = 23.0
 LIMIT_MG = 50.0
 CUP_MG = 95.0
 HALF_LIFE = 5.0
+KE = math.log(2.0) / HALF_LIFE
+KA = math.log(2.0) / 0.25
+
+BACKGROUND = cui.Color.token(cui.Token.BACKGROUND)
+TEXT_MUTED = cui.Color.token(cui.Token.TEXT_MUTED)
 
 
 class State:
@@ -37,9 +42,7 @@ def cup_level(t):
     """One cup's caffeine at ``t`` hours after drinking it."""
     if t <= 0:
         return 0.0
-    ke = math.log(2.0) / HALF_LIFE
-    ka = math.log(2.0) / 0.25
-    return CUP_MG * ka / (ka - ke) * (math.exp(-ke * t) - math.exp(-ka * t))
+    return CUP_MG * KA / (KA - KE) * (math.exp(-KE * t) - math.exp(-KA * t))
 
 
 def level_at(cups, at):
@@ -51,40 +54,46 @@ def clock_text(hours):
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
-def frame(ui, state):
-    count = len(state.cups)
-
-    # The model: every cup's curve, the total's peak and what is left at bedtime.
-    curve = [[0.0] * SAMPLES for _ in range(MAX_CUPS)]
+def curves(cups):
+    """Every cup's curve through the day, with the total's peak."""
+    curve = [[] for _ in cups]
     peak = 0.0
     peak_at = DAY_START
     for sample in range(SAMPLES):
         at = DAY_START + (DAY_END - DAY_START) * sample / (SAMPLES - 1)
         total = 0.0
-        for index in range(count):
-            value = cup_level(at - state.cups[index])
-            curve[index][sample] = value
+        for index, cup in enumerate(cups):
+            value = cup_level(at - cup)
+            curve[index].append(value)
             total += value
         if total > peak:
             peak = total
             peak_at = at
+    return curve, peak, peak_at
 
+
+def verdict_text(cups):
+    """The latest time the last cup could be drunk and still be under the line."""
+    if not cups:
+        return "NO CUPS YET"
+    earlier = cups[:-1]
+    if level_at(earlier, BEDTIME) > LIMIT_MG:
+        return "OVER THE LINE EVEN WITHOUT THE LAST CUP"
+    lo, hi = DAY_START, BEDTIME
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        if level_at(earlier + [mid], BEDTIME) <= LIMIT_MG:
+            lo = mid
+        else:
+            hi = mid
+    return f"LAST CUP BY {clock_text(math.floor(lo * 4) / 4)}"
+
+
+def frame(ui, state):
+    count = len(state.cups)
+    curve, peak, peak_at = curves(state.cups)
     at_bed = level_at(state.cups, BEDTIME)
-
-    # The verdict: the latest time the last cup could be drunk and still be under the line.
-    if count == 0:
-        verdict = "NO CUPS YET"
-    elif level_at(state.cups[:-1], BEDTIME) > LIMIT_MG:
-        verdict = "OVER THE LINE EVEN WITHOUT THE LAST CUP"
-    else:
-        lo, hi = DAY_START, BEDTIME
-        for _ in range(40):
-            mid = (lo + hi) / 2
-            if level_at(state.cups[:-1] + [mid], BEDTIME) <= LIMIT_MG:
-                lo = mid
-            else:
-                hi = mid
-        verdict = f"LAST CUP BY {clock_text(math.floor(lo * 4) / 4)}"
+    verdict = verdict_text(state.cups)
 
     with ui.column(width=cui.Size.FILL, height=cui.Size.FILL,
                    bg=BACKGROUND, align=cui.Align.CENTER):
@@ -142,6 +151,41 @@ def frame(ui, state):
                            accent=bool(count) and verdict.startswith("O"))
 
 
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Run the caffeine chart.")
+    parser.add_argument("--shot", metavar="PNG",
+                        help="render offscreen to this PNG instead of opening a window")
+    parser.add_argument("--frames", type=int, default=3,
+                        help="frames rendered before the screenshot (default: 3)")
+    parser.add_argument("--dark", action="store_true", help="force the dark theme")
+    parser.add_argument("--light", action="store_true", help="force the light theme")
+    args = parser.parse_args(argv)
+
+    theme = cui.ThemeMode.DARK
+    if args.light and not args.dark:
+        theme = cui.ThemeMode.LIGHT
+    state = State()
+
+    if args.shot:
+        path = Path(args.shot)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        context = cui.Context.create(renderer=cui.SoftwareRenderer(), theme=theme,
+                                     accent=cui.Accent.BLUE)
+        context.set_viewport(900, 700, 1.0)
+        ui = cui.UI(context)
+        for _ in range(args.frames):
+            context.begin_frame()
+            frame(ui, state)
+            context.end_frame()
+        context.screenshot(str(path))
+        print(f"{context.draw_data()} -> {path}")
+        return 0
+
+    app = cui.App()
+    app.run(lambda ui: frame(ui, state), title="Caffeine", width=900, height=700,
+            theme=theme, accent=cui.Accent.BLUE)
+    return 0
+
+
 if __name__ == "__main__":
-    raise SystemExit(run(frame, State(), title="Caffeine", width=900, height=700,
-                          theme=cui.ThemeMode.DARK, accent=cui.Accent.BLUE))
+    main()

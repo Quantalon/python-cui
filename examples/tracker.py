@@ -1,61 +1,68 @@
-"""Issue tracker, ported from CUI's ``examples/tracker.c``.
+"""Orbit: an issue tracker with a grouped issue list and a detail pane.
 
     python examples/tracker.py
     python examples/tracker.py --shot dev/out/tracker.png
+    python examples/tracker.py --light --frames 1 --shot dev/out/tracker-light.png
 
-Grouped issue list with custom status and priority glyphs and a detail pane
-with properties and activity.  Dark by default.  Narrower windows open the
-detail in a sheet, and a phone keeps the sidebar in a drawer.
+Dark by default. Narrower windows open the detail in a sheet, and a phone
+keeps the sidebar in a drawer.
 """
 
+import argparse
 from collections import namedtuple
 import math
+from pathlib import Path
 
 import cui
 
-from _common import (
-    BACKGROUND,
-    SURFACE,
-    SURFACE_MUTED,
-    TEXT_MUTED,
-    TEXT_SECONDARY,
-    TRANSPARENT,
-    run,
-)
+BACKGROUND = cui.Color.token(cui.Token.BACKGROUND)
+SURFACE = cui.Color.token(cui.Token.SURFACE)
+SURFACE_MUTED = cui.Color.token(cui.Token.SURFACE_MUTED)
+TEXT_MUTED = cui.Color.token(cui.Token.TEXT_MUTED)
+TEXT_SECONDARY = cui.Color.token(cui.Token.TEXT_SECONDARY)
+TRANSPARENT = cui.Color(0, 0, 0, 0)
 
 ST_BACKLOG, ST_TODO, ST_PROGRESS, ST_REVIEW, ST_DONE = range(5)
 PRI_NONE, PRI_LOW, PRI_MEDIUM, PRI_HIGH, PRI_URGENT = range(5)
 TAU = 6.2831853
 
-
-Issue = namedtuple("Issue", "key title assignee date status priority labels label_tones")
-
+# Labels carry their own badge tone: (text, tone).
+Issue = namedtuple("Issue", "key title assignee date status priority labels")
 
 ISSUES = (
     Issue("ENG-214", "Text input drops the last character on fast typing", "Maya Okafor", "Nov 6",
-          ST_PROGRESS, PRI_URGENT, ("Bug", "Input"), (cui.Tone.DANGER, cui.Tone.NEUTRAL)),
+          ST_PROGRESS, PRI_URGENT,
+          (("Bug", cui.Tone.DANGER), ("Input", cui.Tone.NEUTRAL))),
     Issue("ENG-209", "Spring animations for popover placement flips", "Jonas Berg", "Nov 8",
-          ST_PROGRESS, PRI_HIGH, ("Motion", None), (cui.Tone.VIOLET, 0)),
+          ST_PROGRESS, PRI_HIGH, (("Motion", cui.Tone.VIOLET),)),
     Issue("ENG-205", "Software renderer: SIMD path for text quads", "Lena Fischer", "Nov 12",
-          ST_PROGRESS, PRI_MEDIUM, ("Perf", None), (cui.Tone.TEAL, 0)),
+          ST_PROGRESS, PRI_MEDIUM, (("Perf", cui.Tone.TEAL),)),
     Issue("ENG-198", "Keyboard navigation for the color picker", "Priya Nair", "Nov 7",
-          ST_REVIEW, PRI_HIGH, ("A11y", "Input"), (cui.Tone.INFO, cui.Tone.NEUTRAL)),
+          ST_REVIEW, PRI_HIGH,
+          (("A11y", cui.Tone.INFO), ("Input", cui.Tone.NEUTRAL))),
     Issue("ENG-196", "Wayland backend through libdecor", "Tomas Rivera", "Nov 9",
-          ST_REVIEW, PRI_MEDIUM, ("Platform", None), (cui.Tone.ROSE, 0)),
+          ST_REVIEW, PRI_MEDIUM, (("Platform", cui.Tone.ROSE),)),
     Issue("ENG-221", "Inline IME composition on macOS", "Aiko Tanaka", "Nov 14",
-          ST_TODO, PRI_HIGH, ("Platform", "Input"), (cui.Tone.ROSE, cui.Tone.NEUTRAL)),
+          ST_TODO, PRI_HIGH,
+          (("Platform", cui.Tone.ROSE), ("Input", cui.Tone.NEUTRAL))),
     Issue("ENG-219", "Virtual table with sticky header", "Sam Whitfield", "Nov 18",
-          ST_TODO, PRI_MEDIUM, ("Data", None), (cui.Tone.TEAL, 0)),
+          ST_TODO, PRI_MEDIUM, (("Data", cui.Tone.TEAL),)),
     Issue("ENG-217", "Docs: theming cookbook", "Maya Okafor", "Nov 20",
-          ST_TODO, PRI_LOW, ("Docs", None), (cui.Tone.NEUTRAL, 0)),
+          ST_TODO, PRI_LOW, (("Docs", cui.Tone.NEUTRAL),)),
     Issue("ENG-188", "Ship 1.0 release notes", "Jonas Berg", "Nov 1",
-          ST_DONE, PRI_MEDIUM, ("Docs", None), (cui.Tone.NEUTRAL, 0)),
+          ST_DONE, PRI_MEDIUM, (("Docs", cui.Tone.NEUTRAL),)),
     Issue("ENG-185", "Gliding highlight in segmented controls", "Priya Nair", "Oct 30",
-          ST_DONE, PRI_LOW, ("Motion", None), (cui.Tone.VIOLET, 0)),
+          ST_DONE, PRI_LOW, (("Motion", cui.Tone.VIOLET),)),
 )
 
 STATUS_NAMES = ("Backlog", "Todo", "In progress", "In review", "Done")
 PRIORITY_NAMES = ("No priority", "Low", "Medium", "High", "Urgent")
+
+# The list groups issues in this order; GROUPS holds the matching indices.
+GROUPS = tuple(
+    (status, [index for index, issue in enumerate(ISSUES) if issue.status == status])
+    for status in (ST_PROGRESS, ST_REVIEW, ST_TODO, ST_DONE)
+)
 
 COMMANDS = (
     cui.Command("Create issue", cui.Icon.PLUS, "Issues", "C"),
@@ -63,6 +70,26 @@ COMMANDS = (
     cui.Command("Change status", cui.Icon.CIRCLE_DOT, "Issues", "S"),
     cui.Command("Go to inbox", cui.Icon.INBOX, "Navigation", "G I"),
     cui.Command("Go to cycles", cui.Icon.REFRESH_CW, "Navigation", "G C"),
+)
+
+# Sidebar sections: (heading, ((label, icon, badge), ...)).  A heading of None
+# is the first section and has no title.
+NAV_GROUPS = (
+    (None, (
+        ("Inbox", cui.Icon.INBOX, "4"),
+        ("My issues", cui.Icon.CIRCLE_USER, None),
+        ("Views", cui.Icon.LAYERS, None),
+    )),
+    ("Workspace", (
+        ("Projects", cui.Icon.BOX, None),
+        ("Cycles", cui.Icon.REFRESH_CW, None),
+        ("Roadmap", cui.Icon.MAP_PIN, None),
+    )),
+    ("Teams", (
+        ("Engine", cui.Icon.CPU, None),
+        ("Design", cui.Icon.PALETTE, None),
+        ("Platform", cui.Icon.SERVER, None),
+    )),
 )
 
 
@@ -77,7 +104,7 @@ class State:
         self.panes = 3
         self.drawer = False
         self.sheet = False
-        self.row_hover = {}
+        self.row_hover = [False] * len(ISSUES)
 
 
 # --- custom glyphs -------------------------------------------------------
@@ -92,23 +119,29 @@ def _paint_status(ui, status, r):
                 ui.draw_arc(c, rad, TAU * i / 8 + 0.12, TAU * (i + 1) / 8 - 0.12, 1.5, muted)
         elif status == ST_TODO:
             ui.draw_arc(c, rad, 0, TAU, 1.5, ui.token_color(cui.Token.TEXT_SECONDARY))
-        elif status in (ST_PROGRESS, ST_REVIEW):  # ring with a half pie
-            col = ui.token_color(cui.Token.WARNING if status == ST_PROGRESS else cui.Token.ACCENT)
-            frac = 0.5 if status == ST_PROGRESS else 0.75
+        elif status in (ST_PROGRESS, ST_REVIEW):  # ring with a pie
+            in_progress = status == ST_PROGRESS
+            col = ui.token_color(
+                cui.Token.WARNING if in_progress else cui.Token.ACCENT
+            )
             ui.draw_arc(c, rad, 0, TAU, 1.5, col)
-            points = [c]
-            for i in range(33):
-                a = -TAU / 4 + TAU * frac * i / 32
-                points.append((c[0] + math.cos(a) * (rad - 3), c[1] + math.sin(a) * (rad - 3)))
-            # the pie is not convex for frac > 0.5: draw it as two halves
-            if frac <= 0.5:
-                ui.draw_polygon(points, col)
-            else:
-                ui.draw_polygon(points[:18], col)
-                ui.draw_polygon([c] + points[17:34], col)
+            _paint_pie(ui, c, rad, 0.5 if in_progress else 0.75, col)
         elif status == ST_DONE:
             ui.draw_circle(c, rad + 0.75, ui.token_color(cui.Token.ACCENT))
             ui.draw_icon(cui.Icon.CHECK, r, 10, ui.token_color(cui.Token.ACCENT_FOREGROUND))
+
+
+def _paint_pie(ui, c, rad, fraction, color):
+    points = [c]
+    for i in range(33):
+        a = -TAU / 4 + TAU * fraction * i / 32
+        points.append((c[0] + math.cos(a) * (rad - 3), c[1] + math.sin(a) * (rad - 3)))
+    # the pie is not convex for fraction > 0.5: draw it as two halves
+    if fraction <= 0.5:
+        ui.draw_polygon(points, color)
+    else:
+        ui.draw_polygon(points[:18], color)
+        ui.draw_polygon([c] + points[17:34], color)
 
 
 def status_icon(ui, id, status):
@@ -157,7 +190,7 @@ def _paint_row(ui, hovered, selected, radius, r):
 
 
 def row_background(ui, state, index, selected, radius):
-    hovered = state.row_hover.get(index, False)
+    hovered = state.row_hover[index]
 
     def paint(r):
         _paint_row(ui, hovered, selected, radius, r)
@@ -183,33 +216,18 @@ def sidebar(ui, state, drawer):
             ui.text("Orbit", font=cui.MEDIUM, size=15, width=cui.Size.FILL, nowrap=True)
             ui.icon_button(cui.Icon.SQUARE_PEN, size=cui.ControlSize.SM, tooltip="New issue")
 
-        main_items = ("Inbox", "My issues", "Views")
-        main_icons = (cui.Icon.INBOX, cui.Icon.CIRCLE_USER, cui.Icon.LAYERS)
-        main_badges = ("4", None, None)
-        for i in range(3):
-            if ui.nav_item(main_items[i], icon=main_icons[i], badge=main_badges[i],
-                           selected=state.nav == i, group="nav"):
-                state.nav = i
-                state.drawer = False
-        with ui.box(height=cui.Size.px(12)):
-            pass
-        ui.nav_section("Workspace")
-        ws_items = ("Projects", "Cycles", "Roadmap")
-        ws_icons = (cui.Icon.BOX, cui.Icon.REFRESH_CW, cui.Icon.MAP_PIN)
-        for i in range(3):
-            if ui.nav_item(ws_items[i], icon=ws_icons[i], selected=state.nav == 3 + i,
-                           group="nav"):
-                state.nav = 3 + i
-                state.drawer = False
-        with ui.box(height=cui.Size.px(12)):
-            pass
-        ui.nav_section("Teams")
-        teams = ("Engine", "Design", "Platform")
-        team_icons = (cui.Icon.CPU, cui.Icon.PALETTE, cui.Icon.SERVER)
-        for i in range(3):
-            if ui.nav_item(teams[i], icon=team_icons[i], selected=state.nav == 6 + i,
-                           group="nav"):
-                state.nav = 6 + i
+        index = 0
+        for heading, items in NAV_GROUPS:
+            if heading:
+                with ui.box(height=cui.Size.px(12)):
+                    pass
+                ui.nav_section(heading)
+            for label, icon, badge in items:
+                if ui.nav_item(label, icon=icon, badge=badge,
+                               selected=state.nav == index, group="nav"):
+                    state.nav = index
+                    state.drawer = False
+                index += 1
 
         ui.spacer()
         with ui.card(pad=14, gap=10, muted=False):
@@ -230,7 +248,7 @@ def sidebar(ui, state, drawer):
 
 
 def issue_row(ui, state, index):
-    it = ISSUES[index]
+    issue = ISSUES[index]
     with ui.id(index):
         with ui.box(dir=cui.Dir.STACK, width=cui.Size.FILL, height=cui.Size.px(44)):
             if row_background(ui, state, index, state.selected == index, 8):
@@ -238,18 +256,17 @@ def issue_row(ui, state, index):
                 state.sheet = state.panes < 3
             with ui.row(width=cui.Size.FILL, height=cui.Size.FILL, pad_x=12, gap=12,
                         align=cui.Align.CENTER):
-                priority_icon(ui, "prio", it.priority)
-                ui.text(it.key, font=cui.MONO, size=12, color=TEXT_MUTED,
+                priority_icon(ui, "prio", issue.priority)
+                ui.text(issue.key, font=cui.MONO, size=12, color=TEXT_MUTED,
                         width=cui.Size.px(62), nowrap=True)
-                status_icon(ui, "status", it.status)
-                ui.text(it.title, width=cui.Size.FILL, nowrap=True)
+                status_icon(ui, "status", issue.status)
+                ui.text(issue.title, width=cui.Size.FILL, nowrap=True)
                 if state.panes > 1:  # a phone keeps the title, the status and who has it
-                    for l in range(2):
-                        if it.labels[l]:
-                            ui.badge(it.labels[l], tone=it.label_tones[l])
-                    ui.text(it.date, size=12, color=TEXT_MUTED, width=cui.Size.px(46),
+                    for label, tone in issue.labels:
+                        ui.badge(label, tone=tone)
+                    ui.text(issue.date, size=12, color=TEXT_MUTED, width=cui.Size.px(46),
                             align=cui.TextAlign.RIGHT, nowrap=True)
-                ui.avatar(it.assignee, size=22)
+                ui.avatar(issue.assignee, size=22)
 
 
 def issue_list(ui, state):
@@ -281,102 +298,114 @@ def issue_list(ui, state):
             ui.avatar_group(people, 4, 24)
         ui.separator()
         with ui.scroll(id="issues", pad=4 if phone else 12, gap=2, fade_edges=True):
-            order = (ST_PROGRESS, ST_REVIEW, ST_TODO, ST_DONE)
-            for g, st in enumerate(order):
-                count = sum(1 for issue in ISSUES if issue.status == st)
-                with ui.id(100 + st):
+            for g, (status, indexes) in enumerate(GROUPS):
+                with ui.id(100 + status):
                     with ui.row(width=cui.Size.FILL, pad_x=12, pad_top=14 if g else 4,
                                 pad_bottom=6, gap=10, align=cui.Align.CENTER):
-                        status_icon(ui, "group", st)
-                        ui.text(STATUS_NAMES[st], font=cui.MEDIUM, size=13, nowrap=True)
-                        ui.text(str(count), size=13, color=TEXT_MUTED)
+                        status_icon(ui, "group", status)
+                        ui.text(STATUS_NAMES[status], font=cui.MEDIUM, size=13, nowrap=True)
+                        ui.text(str(len(indexes)), size=13, color=TEXT_MUTED)
                         ui.spacer()
                         ui.icon_button(cui.Icon.PLUS, size=cui.ControlSize.SM,
                                        tooltip="Add issue")
-                for i, issue in enumerate(ISSUES):
-                    if issue.status == st:
-                        issue_row(ui, state, i)
+                for index in indexes:
+                    issue_row(ui, state, index)
 
 
 def property_label(ui, name):
     ui.text(name, size=13, color=TEXT_SECONDARY, width=cui.Size.px(96), nowrap=True)
 
 
+def icon_property(ui, name, icon, value):
+    with ui.row(gap=8, align=cui.Align.CENTER):
+        property_label(ui, name)
+        ui.icon(icon, 14, TEXT_SECONDARY)
+        ui.text(value, size=13)
+
+
+def detail_properties(ui, issue):
+    with ui.column(gap=12, width=cui.Size.FILL):
+        with ui.row(gap=8, align=cui.Align.CENTER):
+            property_label(ui, "Status")
+            status_icon(ui, "d-status", issue.status)
+            ui.text(STATUS_NAMES[issue.status], size=13)
+        with ui.row(gap=8, align=cui.Align.CENTER):
+            property_label(ui, "Priority")
+            priority_icon(ui, "d-prio", issue.priority)
+            ui.text(PRIORITY_NAMES[issue.priority], size=13)
+        with ui.row(gap=8, align=cui.Align.CENTER):
+            property_label(ui, "Assignee")
+            ui.avatar(issue.assignee, size=20)
+            ui.text(issue.assignee, size=13)
+        with ui.row(gap=6, align=cui.Align.CENTER):
+            property_label(ui, "Labels")
+            for label, tone in issue.labels:
+                ui.badge(label, tone=tone)
+        icon_property(ui, "Cycle", cui.Icon.REFRESH_CW, "Cycle 24")
+        icon_property(ui, "Due date", cui.Icon.CALENDAR, issue.date)
+
+
+def detail_activity(ui):
+    ui.separator()
+    ui.text("Activity", font=cui.MEDIUM)
+    with ui.column(gap=0, width=cui.Size.FILL):
+        ui.timeline_item("Maya moved this to In progress", time="2h ago",
+                         icon=cui.Icon.ARROW_RIGHT, tone=cui.Tone.WARNING)
+        ui.timeline_item("Jonas linked a pull request", time="5h ago",
+                         icon=cui.Icon.GIT_BRANCH, tone=cui.Tone.ACCENT,
+                         description="Keep pending text across focus changes")
+        ui.timeline_item("Priya set the priority to Urgent", time="Yesterday",
+                         icon=cui.Icon.CIRCLE_ALERT, tone=cui.Tone.WARNING)
+        ui.timeline_item("Issue created", time="Nov 2", icon=cui.Icon.PLUS, last=True)
+
+
+def issue_menu(ui):
+    ui.menu_item("Copy link", icon=cui.Icon.LINK, shortcut="Ctrl L")
+    ui.menu_item("Duplicate", icon=cui.Icon.COPY)
+    ui.menu_separator()
+    ui.menu_item("Delete issue", icon=cui.Icon.TRASH_2, danger=True)
+
+
+def detail_header(ui, state, issue):
+    with ui.row(width=cui.Size.FILL, pad_x=20, pad_y=14, gap=6,
+                align=cui.Align.CENTER):
+        ui.text(issue.key, font=cui.MONO, size=12, color=TEXT_SECONDARY)
+        ui.copy_button("copy", issue.key)
+        ui.spacer()
+        if ui.icon_button(cui.Icon.BELL, size=cui.ControlSize.SM,
+                          tooltip="Unsubscribe" if state.subscribed else "Subscribe"):
+            state.subscribed = not state.subscribed
+        ui.menu("More", icon=cui.Icon.ELLIPSIS, icon_only=True,
+                variant=cui.ButtonVariant.GHOST,
+                placement=cui.Placement.BOTTOM_END, body=issue_menu)
+
+
+def comment_box(ui, state, in_sheet):
+    ui.separator()
+    with ui.row(width=cui.Size.FILL, pad=0 if in_sheet else 16, pad_top=16, gap=8,
+                align=cui.Align.CENTER):
+        result = ui.text_input("comment", value=state.comment,
+                               placeholder="Leave a comment", width=cui.Size.FILL)
+        state.comment = result.text
+        ui.icon_button(cui.Icon.SEND, variant=cui.ButtonVariant.PRIMARY, tooltip="Send")
+
+
 def detail(ui, state, in_sheet):
-    it = ISSUES[state.selected]
+    issue = ISSUES[state.selected]
     with ui.column(width=cui.Size.FILL if in_sheet else cui.Size.px(380),
                    height=cui.Size.FILL,
                    bg=TRANSPARENT if in_sheet else SURFACE):
         if not in_sheet:
-            with ui.row(width=cui.Size.FILL, pad_x=20, pad_y=14, gap=6,
-                        align=cui.Align.CENTER):
-                ui.text(it.key, font=cui.MONO, size=12, color=TEXT_SECONDARY)
-                ui.copy_button("copy", it.key)
-                ui.spacer()
-                if ui.icon_button(cui.Icon.BELL, size=cui.ControlSize.SM,
-                                  tooltip="Unsubscribe" if state.subscribed else "Subscribe"):
-                    state.subscribed = not state.subscribed
-
-                def more_menu(ui):
-                    ui.menu_item("Copy link", icon=cui.Icon.LINK, shortcut="Ctrl L")
-                    ui.menu_item("Duplicate", icon=cui.Icon.COPY)
-                    ui.menu_separator()
-                    ui.menu_item("Delete issue", icon=cui.Icon.TRASH_2, danger=True)
-
-                ui.menu("More", icon=cui.Icon.ELLIPSIS, icon_only=True,
-                        variant=cui.ButtonVariant.GHOST,
-                        placement=cui.Placement.BOTTOM_END, body=more_menu)
-        if not in_sheet:
+            detail_header(ui, state, issue)
             ui.separator()
         with ui.scroll(id="detail", pad=0 if in_sheet else 20, gap=18, fade_edges=True):
-            ui.text(it.title, font=cui.DISPLAY, size=20, line_height=1.3)
+            ui.text(issue.title, font=cui.DISPLAY, size=20, line_height=1.3)
             ui.text("Typing quickly into a focused field sometimes loses the final keystroke "
                     "when the frame that receives it also changes focus. Repro: type and press "
                     "Tab in the same frame.", color=TEXT_SECONDARY)
-            with ui.column(gap=12, width=cui.Size.FILL):
-                with ui.row(gap=8, align=cui.Align.CENTER):
-                    property_label(ui, "Status")
-                    status_icon(ui, "d-status", it.status)
-                    ui.text(STATUS_NAMES[it.status], size=13)
-                with ui.row(gap=8, align=cui.Align.CENTER):
-                    property_label(ui, "Priority")
-                    priority_icon(ui, "d-prio", it.priority)
-                    ui.text(PRIORITY_NAMES[it.priority], size=13)
-                with ui.row(gap=8, align=cui.Align.CENTER):
-                    property_label(ui, "Assignee")
-                    ui.avatar(it.assignee, size=20)
-                    ui.text(it.assignee, size=13)
-                with ui.row(gap=6, align=cui.Align.CENTER):
-                    property_label(ui, "Labels")
-                    for l in range(2):
-                        if it.labels[l]:
-                            ui.badge(it.labels[l], tone=it.label_tones[l])
-                with ui.row(gap=8, align=cui.Align.CENTER):
-                    property_label(ui, "Cycle")
-                    ui.icon(cui.Icon.REFRESH_CW, 14, TEXT_SECONDARY)
-                    ui.text("Cycle 24", size=13)
-                with ui.row(gap=8, align=cui.Align.CENTER):
-                    property_label(ui, "Due date")
-                    ui.icon(cui.Icon.CALENDAR, 14, TEXT_SECONDARY)
-                    ui.text(it.date, size=13)
-            ui.separator()
-            ui.text("Activity", font=cui.MEDIUM)
-            with ui.column(gap=0, width=cui.Size.FILL):
-                ui.timeline_item("Maya moved this to In progress", time="2h ago",
-                                 icon=cui.Icon.ARROW_RIGHT, tone=cui.Tone.WARNING)
-                ui.timeline_item("Jonas linked a pull request", time="5h ago",
-                                 icon=cui.Icon.GIT_BRANCH, tone=cui.Tone.ACCENT,
-                                 description="Keep pending text across focus changes")
-                ui.timeline_item("Priya set the priority to Urgent", time="Yesterday",
-                                 icon=cui.Icon.CIRCLE_ALERT, tone=cui.Tone.WARNING)
-                ui.timeline_item("Issue created", time="Nov 2", icon=cui.Icon.PLUS, last=True)
-        ui.separator()
-        with ui.row(width=cui.Size.FILL, pad=0 if in_sheet else 16, pad_top=16, gap=8,
-                    align=cui.Align.CENTER):
-            result = ui.text_input("comment", value=state.comment,
-                                   placeholder="Leave a comment", width=cui.Size.FILL)
-            state.comment = result.text
-            ui.icon_button(cui.Icon.SEND, variant=cui.ButtonVariant.PRIMARY, tooltip="Send")
+            detail_properties(ui, issue)
+            detail_activity(ui)
+        comment_box(ui, state, in_sheet)
 
 
 def frame(ui, state):
@@ -412,6 +441,55 @@ def frame(ui, state):
         ui.toast(COMMANDS[chosen].title, tone=cui.Tone.SUCCESS)
 
 
+def main():
+    parser = argparse.ArgumentParser(description="Run a PYCUI example.")
+    parser.add_argument(
+        "--shot", metavar="PNG",
+        help="render offscreen to this PNG instead of opening a window",
+    )
+    parser.add_argument(
+        "--frames", type=int, default=3,
+        help="frames rendered before the screenshot (default: 3)",
+    )
+    parser.add_argument("--dark", action="store_true", help="force the dark theme")
+    parser.add_argument("--light", action="store_true", help="force the light theme")
+    args = parser.parse_args()
+
+    # Orbit is dark unless --light is given; --dark wins if both are passed.
+    theme = (
+        cui.ThemeMode.LIGHT
+        if args.light and not args.dark
+        else cui.ThemeMode.DARK
+    )
+    state = State()
+
+    if args.shot:
+        path = Path(args.shot)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        context = cui.Context.create(
+            renderer=cui.SoftwareRenderer(),
+            theme=theme,
+            accent=cui.Accent.NEUTRAL,
+        )
+        context.set_viewport(1440, 900, 1.0)
+        ui = cui.UI(context)
+        for _ in range(args.frames):
+            context.begin_frame()
+            frame(ui, state)
+            context.end_frame()
+        context.screenshot(str(path))
+        print(f"{context.draw_data()} -> {path}")
+        return
+
+    cui.App().run(
+        lambda ui: frame(ui, state),
+        title="Orbit",
+        width=1440,
+        height=900,
+        theme=theme,
+        accent=cui.Accent.NEUTRAL,
+    )
+
+
 if __name__ == "__main__":
-    raise SystemExit(run(frame, State(), title="Orbit", width=1440, height=900,
-                          theme=cui.ThemeMode.DARK, accent=cui.Accent.NEUTRAL))
+    main()

@@ -1,55 +1,80 @@
-"""Music player: cover art, a track list, a "made for you" grid and a transport bar.
-
-Ported from CUI's ``examples/music.c``.
+"""Tempo: a music player with cover art, a track list and a transport bar.
 
     python examples/music.py
     python examples/music.py --shot dev/out/music.png
+    python examples/music.py --light --frames 1 --shot dev/out/music-light.png
 
 The album covers, equalizer and row highlights are custom-painted with
 ``ui.canvas``; the rest mixes stock components with generated cover art.
 """
 
+import argparse
+from collections import namedtuple
 import math
+from pathlib import Path
 
 import cui
 
-from _common import (
-    ACCENT,
-    BACKGROUND,
-    FOREGROUND,
-    HOVER,
-    SURFACE,
-    SURFACE_MUTED,
-    TEXT_MUTED,
-    TEXT_SECONDARY,
-    TRANSPARENT,
-    run,
+BACKGROUND = cui.Color.token(cui.Token.BACKGROUND)
+SURFACE = cui.Color.token(cui.Token.SURFACE)
+SURFACE_MUTED = cui.Color.token(cui.Token.SURFACE_MUTED)
+FOREGROUND = cui.Color.token(cui.Token.FOREGROUND)
+TEXT_SECONDARY = cui.Color.token(cui.Token.TEXT_SECONDARY)
+TEXT_MUTED = cui.Color.token(cui.Token.TEXT_MUTED)
+ACCENT = cui.Color.token(cui.Token.ACCENT)
+ACCENT_FOREGROUND = cui.Color.token(cui.Token.ACCENT_FOREGROUND)
+ACTIVE = cui.Color.token(cui.Token.ACTIVE)
+HOVER = cui.Color.token(cui.Token.HOVER)
+TRANSPARENT = cui.Color(0, 0, 0, 0)
+
+TAU = 6.2831853
+
+Track = namedtuple("Track", "title artist album seconds art")
+
+TRACKS = (
+    Track("Low Tide", "Marlow Avenue", "Night Shift", 222, 0),
+    Track("Static Bloom", "Velvet Circuit", "Soft Machines", 247, 1),
+    Track("Low Orbit", "Kaito Mori", "Satellites", 198, 2),
+    Track("Paper Lanterns", "The Quiet Hours", "Ember", 263, 3),
+    Track("Glass Harbor", "Ilse Varga", "Tidal", 231, 4),
+    Track("After Hours", "Hollis & Grey", "Night Shift", 214, 0),
+    Track("Signal / Noise", "Pale Static", "Frequencies", 276, 5),
 )
 
-ACTIVE = cui.Color.token(cui.Token.ACTIVE)
+Playlist = namedtuple("Playlist", "name songs art")
 
-# title, artist, album, seconds, cover art index
-TRACKS = [
-    ("Low Tide", "Marlow Avenue", "Night Shift", 222, 0),
-    ("Static Bloom", "Velvet Circuit", "Soft Machines", 247, 1),
-    ("Low Orbit", "Kaito Mori", "Satellites", 198, 2),
-    ("Paper Lanterns", "The Quiet Hours", "Ember", 263, 3),
-    ("Glass Harbor", "Ilse Varga", "Tidal", 231, 4),
-    ("After Hours", "Hollis & Grey", "Night Shift", 214, 0),
-    ("Signal / Noise", "Pale Static", "Frequencies", 276, 5),
-]
+PLAYLISTS = (
+    Playlist("Late Night Coding", "48 songs", 0),
+    Playlist("Deep Focus", "112 songs", 1),
+    Playlist("Long Drive", "64 songs", 2),
+    Playlist("Morning Coffee", "37 songs", 3),
+    Playlist("Rainy Afternoons", "29 songs", 5),
+)
+
+NAV_ITEMS = (
+    ("Home", cui.Icon.HOUSE),
+    ("Browse", cui.Icon.COMPASS),
+    ("Radio", cui.Icon.RADIO),
+)
+
+MIXES = (
+    ("Daily Mix 1", "Hollis & Grey, Kaito Mori and more"),
+    ("Focus Flow", "Instrumental, no lyrics"),
+    ("Discover Weekly", "New music picked for you"),
+    ("Release Radar", "Fresh from artists you follow"),
+)
 
 # Cover art: flat shapes in a few printed colors, like a screen printed sleeve.
 # Each index picks a palette and a composition: terracotta, ink, sage, ochre,
 # navy and cream.
-PALETTES = [
+PALETTES = (
     (0xC8553D, 0xF2E8CF, 0x2D3047),
     (0x2D3047, 0xE0A458, 0xF2E8CF),
     (0x5B8E7D, 0xF2E8CF, 0x2D3047),
     (0xE0A458, 0x2D3047, 0xC8553D),
     (0x1F3A5F, 0x8FB8DE, 0xF2E8CF),
     (0xF2E8CF, 0xC8553D, 0x2D3047),
-]
+)
 
 
 class State:
@@ -65,7 +90,7 @@ class State:
         self.time = 0.0
         self.search = ""
         self.drawer = False
-        self.playlist_hover = [False] * 5
+        self.playlist_hover = [False] * len(PLAYLISTS)
         self.track_hover = [False] * len(TRACKS)
 
 
@@ -77,56 +102,151 @@ def fmt_time(seconds):
     return f"{seconds // 60}:{seconds % 60:02d}"
 
 
+# -- playback state --------------------------------------------------------
+
+
+def toggle_paused(state):
+    state.paused = not state.paused
+
+
+def play_track(state, index):
+    """Start a track from the beginning."""
+    state.playing = index
+    state.position = 0
+    state.paused = False
+
+
+def skip_track(state, step):
+    state.playing = (state.playing + step) % len(TRACKS)
+    state.position = 0
+
+
+def play_pause(state):
+    """Label and icon for the play/pause control."""
+    return ("Play", cui.Icon.PLAY) if state.paused else ("Pause", cui.Icon.PAUSE)
+
+
+def tick(ui, state):
+    """Advance the current track and keep the clock and equalizer moving."""
+    now = ui.context.time
+    elapsed = now - state.time if state.time > 0 else 0.0
+    state.time = now
+    if state.paused:
+        return
+    state.position += min(elapsed, 0.25)
+    if state.position >= TRACKS[state.playing].seconds:
+        skip_track(state, 1)
+    ui.context.request_redraw()
+
+
+def like_button(ui, state, index):
+    liked = state.liked[index]
+    if ui.icon_button(
+        cui.Icon.HEART,
+        size=cui.ControlSize.SM,
+        color=ACCENT if liked else TEXT_MUTED,
+        tooltip="Remove from liked" if liked else "Like",
+    ):
+        state.liked[index] = not liked
+
+
+def play_pause_icon_button(ui, state):
+    label, icon = play_pause(state)
+    if ui.icon_button(
+        icon,
+        variant=cui.ButtonVariant.PRIMARY,
+        size=cui.ControlSize.LG,
+        tooltip=label,
+    ):
+        toggle_paused(state)
+
+
 # -- custom painting -------------------------------------------------------
 
 
-def paint_art(ui, art, radius, icon):
+def paint_low_sun(ui, r, palette):
+    """A low sun and a small moon."""
+    _, ca, cb = palette
+    s = r.w
+    ui.draw_circle((r.x + s * 0.62, r.y + s * 0.70), s * 0.36, ca)
+    ui.draw_circle((r.x + s * 0.24, r.y + s * 0.26), s * 0.09, cb)
+
+
+def paint_bands(ui, r, palette):
+    """Three bands."""
+    _, ca, cb = palette
+    s = r.w
+    for k in range(3):
+        ui.draw_rect(
+            cui.Rect(r.x, r.y + s * (0.22 + k * 0.2), s, s * 0.09),
+            cb if k == 1 else ca,
+        )
+
+
+def paint_quarter_disc(ui, r, palette):
+    """A quarter disc in the corner and a bar across."""
+    _, ca, cb = palette
+    s = r.w
+    ui.draw_circle((r.x, r.y + s), s * 0.62, ca)
+    ui.draw_rect(cui.Rect(r.x + s * 0.5, r.y + s * 0.18, s * 0.34, s * 0.08), cb)
+
+
+def paint_rings(ui, r, palette):
+    """Concentric rings."""
+    _, ca, cb = palette
+    s = r.w
+    for k in (3, 2, 1):
+        ui.draw_arc(
+            (r.x + s * 0.5, r.y + s * 0.5),
+            s * 0.12 * k,
+            0,
+            TAU,
+            s * 0.035,
+            cb if k == 2 else ca,
+        )
+
+
+def paint_dots(ui, r, palette):
+    """A grid of dots, one out of place."""
+    _, ca, cb = palette
+    s = r.w
+    for y in range(4):
+        for x in range(4):
+            ui.draw_circle(
+                (r.x + s * (0.2 + x * 0.2), r.y + s * (0.2 + y * 0.2)),
+                s * 0.045,
+                cb if (x == 2 and y == 1) else ca,
+            )
+
+
+def paint_half_disc(ui, r, palette):
+    """Half a disc on a line."""
+    bg, ca, cb = palette
+    s = r.w
+    ui.draw_circle((r.x + s * 0.5, r.y + s * 0.58), s * 0.3, ca)
+    ui.draw_rect(cui.Rect(r.x, r.y + s * 0.58, s, s * 0.42), bg)
+    ui.draw_rect(cui.Rect(r.x + s * 0.1, r.y + s * 0.58, s * 0.8, s * 0.025), cb)
+
+
+COMPOSITIONS = (
+    paint_low_sun,
+    paint_bands,
+    paint_quarter_disc,
+    paint_rings,
+    paint_dots,
+    paint_half_disc,
+)
+
+
+def paint_art(ui, art, radius):
     """The flat screen-printed sleeve for one palette/composition."""
-    bg = cui.Color.rgb(PALETTES[art % 6][0])
-    ca = cui.Color.rgb(PALETTES[art % 6][1])
-    cb = cui.Color.rgb(PALETTES[art % 6][2])
+    kind = art % len(PALETTES)
+    palette = tuple(cui.Color.rgb(color) for color in PALETTES[kind])
 
     def paint(r):
-        s = r.w
-        ui.draw_rect(r, bg, radius=radius)
+        ui.draw_rect(r, palette[0], radius=radius)
         with ui.clip(r):
-            kind = art % 6
-            if kind == 0:  # a low sun and a small moon
-                ui.draw_circle((r.x + s * 0.62, r.y + s * 0.70), s * 0.36, ca)
-                ui.draw_circle((r.x + s * 0.24, r.y + s * 0.26), s * 0.09, cb)
-            elif kind == 1:  # three bands
-                for k in range(3):
-                    ui.draw_rect(
-                        cui.Rect(r.x, r.y + s * (0.22 + k * 0.2), s, s * 0.09),
-                        cb if k == 1 else ca,
-                    )
-            elif kind == 2:  # a quarter disc in the corner, a bar across
-                ui.draw_circle((r.x, r.y + s), s * 0.62, ca)
-                ui.draw_rect(cui.Rect(r.x + s * 0.5, r.y + s * 0.18, s * 0.34, s * 0.08), cb)
-            elif kind == 3:  # rings
-                for k in (3, 2, 1):
-                    ui.draw_arc(
-                        (r.x + s * 0.5, r.y + s * 0.5),
-                        s * 0.12 * k,
-                        0,
-                        6.2831853,
-                        s * 0.035,
-                        cb if k == 2 else ca,
-                    )
-            elif kind == 4:  # a grid of dots, one out of place
-                for y in range(4):
-                    for x in range(4):
-                        ui.draw_circle(
-                            (r.x + s * (0.2 + x * 0.2), r.y + s * (0.2 + y * 0.2)),
-                            s * 0.045,
-                            cb if (x == 2 and y == 1) else ca,
-                        )
-            else:  # half a disc on a line
-                ui.draw_circle((r.x + s * 0.5, r.y + s * 0.58), s * 0.3, ca)
-                ui.draw_rect(cui.Rect(r.x, r.y + s * 0.58, s, s * 0.42), bg)
-                ui.draw_rect(cui.Rect(r.x + s * 0.1, r.y + s * 0.58, s * 0.8, s * 0.025), cb)
-        if icon:
-            ui.draw_icon(cui.Icon.MUSIC, r, s * 0.3, ui.api.alpha(cb, 0.9))
+            COMPOSITIONS[kind](ui, r, palette)
 
     return paint
 
@@ -136,7 +256,7 @@ def cover(ui, id, art, size, radius):
         id,
         cui.Size.px(size),
         cui.Size.px(size),
-        paint_art(ui, art, radius, False),
+        paint_art(ui, art, radius),
     )
 
 
@@ -173,10 +293,8 @@ def row_background(ui, hovered, selected):
 
 def library(ui, state):
     """Navigation and playlists: in the sidebar, or in a drawer when narrow."""
-    items = ["Home", "Browse", "Radio"]
-    icons = [cui.Icon.HOUSE, cui.Icon.COMPASS, cui.Icon.RADIO]
-    for i in range(3):
-        if ui.nav_item(items[i], icon=icons[i], selected=state.nav == i, group="nav"):
+    for i, (label, icon) in enumerate(NAV_ITEMS):
+        if ui.nav_item(label, icon=icon, selected=state.nav == i, group="nav"):
             state.nav = i
             state.drawer = False
 
@@ -188,11 +306,8 @@ def library(ui, state):
             ui.nav_section("Your library")
         ui.icon_button(cui.Icon.PLUS, size=cui.ControlSize.SM, tooltip="New playlist")
 
-    lists = ["Late Night Coding", "Deep Focus", "Long Drive", "Morning Coffee", "Rainy Afternoons"]
-    counts = ["48 songs", "112 songs", "64 songs", "37 songs", "29 songs"]
-
     with ui.id("library"):
-        for i in range(5):
+        for i, playlist in enumerate(PLAYLISTS):
             with ui.id(i):
                 with ui.box(dir=cui.Dir.STACK, width=cui.Size.FILL, height=cui.Size.px(52)):
                     clicked, state.playlist_hover[i] = row_background(
@@ -208,10 +323,10 @@ def library(ui, state):
                         gap=12,
                         align=cui.Align.CENTER,
                     ):
-                        cover(ui, "art", 5 if i == 4 else i, 38, 8)
+                        cover(ui, "art", playlist.art, 38, 8)
                         with ui.column(gap=0, width=cui.Size.FILL):
-                            ui.text(lists[i], font=cui.MEDIUM, size=13, nowrap=True)
-                            ui.text(counts[i], size=12, color=TEXT_MUTED, nowrap=True)
+                            ui.text(playlist.name, font=cui.MEDIUM, size=13, nowrap=True)
+                            ui.text(playlist.songs, size=12, color=TEXT_MUTED, nowrap=True)
 
 
 def sidebar(ui, state):
@@ -238,7 +353,7 @@ def sidebar(ui, state):
                 align=cui.Align.CENTER,
                 justify=cui.Justify.CENTER,
             ):
-                ui.icon(cui.Icon.AUDIO_LINES, 14, cui.Color.token(cui.Token.ACCENT_FOREGROUND))
+                ui.icon(cui.Icon.AUDIO_LINES, 14, ACCENT_FOREGROUND)
             ui.text("Tempo", font=cui.MEDIUM, size=15)
         library(ui, state)
 
@@ -264,7 +379,7 @@ def hero(ui, state):
             "hero-art",
             cui.Size.px(art),
             cui.Size.px(art),
-            paint_art(ui, 0, 16, False),
+            paint_art(ui, 0, 16),
         )
         with ui.column(gap=10, width=cui.Size.FILL, min_width=260):
             ui.text(
@@ -284,13 +399,14 @@ def hero(ui, state):
             with ui.box(height=cui.Size.px(4)):
                 pass
             with ui.row(gap=8, align=cui.Align.CENTER, wrap=True):
+                label, icon = play_pause(state)
                 if ui.button(
-                    "Play" if state.paused else "Pause",
-                    icon=cui.Icon.PLAY if state.paused else cui.Icon.PAUSE,
+                    label,
+                    icon=icon,
                     variant=cui.ButtonVariant.PRIMARY,
                     size=cui.ControlSize.LG,
                 ):
-                    state.paused = not state.paused
+                    toggle_paused(state)
                 if ui.button(
                     "Shuffle",
                     icon=cui.Icon.SHUFFLE,
@@ -313,8 +429,79 @@ def hero(ui, state):
                 )
 
 
+def track_row(ui, state, index, show_album):
+    track = TRACKS[index]
+    playing = state.playing == index
+    with ui.id(index):
+        with ui.box(
+            dir=cui.Dir.STACK,
+            width=cui.Size.FILL,
+            height=cui.Size.px(56),
+        ):
+            clicked, state.track_hover[index] = row_background(
+                ui, state.track_hover[index], playing
+            )
+            if clicked:
+                play_track(state, index)
+            with ui.row(
+                width=cui.Size.FILL,
+                height=cui.Size.FILL,
+                pad_x=14,
+                gap=14,
+                align=cui.Align.CENTER,
+            ):
+                if playing and not state.paused:
+                    ui.canvas(
+                        "eq",
+                        cui.Size.px(18),
+                        cui.Size.px(16),
+                        paint_eq(ui, state.time),
+                    )
+                else:
+                    ui.text(
+                        str(index + 1),
+                        size=13,
+                        color=ACCENT if playing else TEXT_MUTED,
+                        width=cui.Size.px(18),
+                        align=cui.TextAlign.CENTER,
+                        tabular=True,
+                    )
+                with ui.row(gap=12, width=cui.Size.FILL, align=cui.Align.CENTER):
+                    cover(ui, "art", track.art, 40, 8)
+                    with ui.column(gap=1, width=cui.Size.FILL):
+                        ui.text(
+                            track.title,
+                            font=cui.MEDIUM,
+                            nowrap=True,
+                            color=ACCENT if playing else FOREGROUND,
+                        )
+                        ui.text(
+                            track.artist,
+                            size=13,
+                            color=TEXT_SECONDARY,
+                            nowrap=True,
+                        )
+                if show_album:
+                    ui.text(
+                        track.album,
+                        size=13,
+                        color=TEXT_SECONDARY,
+                        width=cui.Size.px(180),
+                        nowrap=True,
+                    )
+                like_button(ui, state, index)
+                ui.text(
+                    fmt_time(track.seconds),
+                    size=13,
+                    color=TEXT_SECONDARY,
+                    width=cui.Size.px(44),
+                    align=cui.TextAlign.RIGHT,
+                    tabular=True,
+                )
+
+
 def track_list(ui, state):
-    album = ui.context.size[0] >= 600  # a phone shows the title, the artist and the length
+    show_album = ui.context.size[0] >= 600  # a phone shows the title, the artist and the length
     with ui.column(width=cui.Size.FILL, gap=2):
         with ui.row(
             width=cui.Size.FILL,
@@ -331,7 +518,7 @@ def track_list(ui, state):
                 align=cui.TextAlign.CENTER,
             )
             ui.text("Title", size=12, color=TEXT_MUTED, width=cui.Size.FILL)
-            if album:
+            if show_album:
                 ui.text("Album", size=12, color=TEXT_MUTED, width=cui.Size.px(180))
             with ui.box(width=cui.Size.px(28)):
                 pass
@@ -341,94 +528,11 @@ def track_list(ui, state):
         with ui.box(height=cui.Size.px(6)):
             pass
         with ui.id("tracks"):
-            for i, track in enumerate(TRACKS):
-                title, artist, album_name, seconds, art_index = track
-                playing = state.playing == i
-                with ui.id(i):
-                    with ui.box(
-                        dir=cui.Dir.STACK,
-                        width=cui.Size.FILL,
-                        height=cui.Size.px(56),
-                    ):
-                        clicked, state.track_hover[i] = row_background(
-                            ui, state.track_hover[i], playing
-                        )
-                        if clicked:
-                            state.playing = i
-                            state.position = 0
-                            state.paused = False
-                        with ui.row(
-                            width=cui.Size.FILL,
-                            height=cui.Size.FILL,
-                            pad_x=14,
-                            gap=14,
-                            align=cui.Align.CENTER,
-                        ):
-                            if playing and not state.paused:
-                                ui.canvas(
-                                    "eq",
-                                    cui.Size.px(18),
-                                    cui.Size.px(16),
-                                    paint_eq(ui, state.time),
-                                )
-                            else:
-                                ui.text(
-                                    str(i + 1),
-                                    size=13,
-                                    color=ACCENT if playing else TEXT_MUTED,
-                                    width=cui.Size.px(18),
-                                    align=cui.TextAlign.CENTER,
-                                    tabular=True,
-                                )
-                            with ui.row(gap=12, width=cui.Size.FILL, align=cui.Align.CENTER):
-                                cover(ui, "art", art_index, 40, 8)
-                                with ui.column(gap=1, width=cui.Size.FILL):
-                                    ui.text(
-                                        title,
-                                        font=cui.MEDIUM,
-                                        nowrap=True,
-                                        color=ACCENT if playing else FOREGROUND,
-                                    )
-                                    ui.text(
-                                        artist,
-                                        size=13,
-                                        color=TEXT_SECONDARY,
-                                        nowrap=True,
-                                    )
-                            if album:
-                                ui.text(
-                                    album_name,
-                                    size=13,
-                                    color=TEXT_SECONDARY,
-                                    width=cui.Size.px(180),
-                                    nowrap=True,
-                                )
-                            liked = state.liked[i]
-                            if ui.icon_button(
-                                cui.Icon.HEART,
-                                size=cui.ControlSize.SM,
-                                color=ACCENT if liked else TEXT_MUTED,
-                                tooltip="Remove from liked" if liked else "Like",
-                            ):
-                                state.liked[i] = not liked
-                            ui.text(
-                                fmt_time(seconds),
-                                size=13,
-                                color=TEXT_SECONDARY,
-                                width=cui.Size.px(44),
-                                align=cui.TextAlign.RIGHT,
-                                tabular=True,
-                            )
+            for i in range(len(TRACKS)):
+                track_row(ui, state, i, show_album)
 
 
 def made_for_you(ui):
-    names = ["Daily Mix 1", "Focus Flow", "Discover Weekly", "Release Radar"]
-    descriptions = [
-        "Hollis & Grey, Kaito Mori and more",
-        "Instrumental, no lyrics",
-        "New music picked for you",
-        "Fresh from artists you follow",
-    ]
     with ui.row(width=cui.Size.FILL, align=cui.Align.CENTER):
         ui.text("Made for you", font=cui.DISPLAY, size=20, width=cui.Size.FILL)
         ui.button(
@@ -444,26 +548,90 @@ def made_for_you(ui):
         gap=16,
         width=cui.Size.FILL,
     ):
-        for i in range(4):
+        for i, (name, description) in enumerate(MIXES):
             with ui.id(i):
                 with ui.card(pad=12, gap=10, hoverable=True):
                     ui.canvas(
                         "art",
                         cui.Size.FILL,
                         cui.Size.px(150),
-                        paint_art(ui, (i + 2) % 6, 10, False),
+                        paint_art(ui, (i + 2) % len(PALETTES), 10),
                     )
                     with ui.column(gap=2, width=cui.Size.FILL):
-                        ui.text(names[i], font=cui.MEDIUM, nowrap=True)
-                        ui.text(descriptions[i], size=12, color=TEXT_SECONDARY, nowrap=True)
+                        ui.text(name, font=cui.MEDIUM, nowrap=True)
+                        ui.text(description, size=12, color=TEXT_SECONDARY, nowrap=True)
 
 
 # -- transport -------------------------------------------------------------
 
 
+def transport(ui, state, track):
+    with ui.column(width=cui.Size.FILL, gap=6, align=cui.Align.CENTER):
+        with ui.row(gap=10, align=cui.Align.CENTER):
+            if ui.icon_button(
+                cui.Icon.SHUFFLE,
+                size=cui.ControlSize.SM,
+                selected=state.shuffle,
+                color=ACCENT if state.shuffle else TRANSPARENT,
+                tooltip="Shuffle",
+            ):
+                state.shuffle = not state.shuffle
+            if ui.icon_button(cui.Icon.SKIP_BACK, tooltip="Previous"):
+                skip_track(state, -1)
+            play_pause_icon_button(ui, state)
+            if ui.icon_button(cui.Icon.SKIP_FORWARD, tooltip="Next"):
+                skip_track(state, 1)
+            ui.icon_button(cui.Icon.REPEAT, size=cui.ControlSize.SM, tooltip="Repeat")
+        with ui.row(width=cui.Size.FILL, gap=12, align=cui.Align.CENTER):
+            ui.text(
+                fmt_time(int(state.position)),
+                size=12,
+                color=TEXT_MUTED,
+                tabular=True,
+                width=cui.Size.px(36),
+                align=cui.TextAlign.RIGHT,
+            )
+            state.position = ui.slider(
+                "##position",
+                value=state.position,
+                minimum=0,
+                maximum=track.seconds,
+                width=cui.Size.FILL,
+            )
+            ui.text(
+                fmt_time(track.seconds),
+                size=12,
+                color=TEXT_MUTED,
+                tabular=True,
+                width=cui.Size.px(36),
+            )
+
+
+def volume_controls(ui, state):
+    with ui.row(
+        width=cui.Size.px(300),
+        gap=8,
+        align=cui.Align.CENTER,
+        justify=cui.Justify.END,
+    ):
+        ui.icon_button(cui.Icon.MIC, size=cui.ControlSize.SM, tooltip="Lyrics")
+        ui.icon_button(cui.Icon.LIST, size=cui.ControlSize.SM, tooltip="Queue")
+        ui.icon(
+            cui.Icon.VOLUME_2 if state.volume > 0 else cui.Icon.VOLUME_X,
+            16,
+            TEXT_SECONDARY,
+        )
+        state.volume = ui.slider(
+            "##volume",
+            value=state.volume,
+            minimum=0,
+            maximum=100,
+            width=cui.Size.px(110),
+        )
+
+
 def player_bar(ui, state):
     track = TRACKS[state.playing]
-    title, artist, _album, seconds, art_index = track
     narrow = compact(ui)
     with ui.row(
         width=cui.Size.FILL,
@@ -478,119 +646,30 @@ def player_bar(ui, state):
             gap=12,
             align=cui.Align.CENTER,
         ):
-            cover(ui, "now-art", art_index, 52, 10)
+            cover(ui, "now-art", track.art, 52, 10)
             with ui.column(gap=2, width=cui.Size.FILL):
-                ui.text(title, font=cui.MEDIUM, nowrap=True)
-                ui.text(artist, size=12, color=TEXT_SECONDARY, nowrap=True)
-            liked = state.liked[state.playing]
-            if ui.icon_button(
-                cui.Icon.HEART,
-                size=cui.ControlSize.SM,
-                color=ACCENT if liked else TEXT_MUTED,
-                tooltip="Remove from liked" if liked else "Like",
-            ):
-                state.liked[state.playing] = not liked
+                ui.text(track.title, font=cui.MEDIUM, nowrap=True)
+                ui.text(track.artist, size=12, color=TEXT_SECONDARY, nowrap=True)
+            like_button(ui, state, state.playing)
 
         if narrow:  # a mini player: play and skip; the full controls need the width
-            if ui.icon_button(
-                cui.Icon.PLAY if state.paused else cui.Icon.PAUSE,
-                variant=cui.ButtonVariant.PRIMARY,
-                size=cui.ControlSize.LG,
-                tooltip="Play" if state.paused else "Pause",
-            ):
-                state.paused = not state.paused
+            play_pause_icon_button(ui, state)
             if ui.icon_button(cui.Icon.SKIP_FORWARD, tooltip="Next"):
-                state.playing = (state.playing + 1) % len(TRACKS)
-                state.position = 0
+                skip_track(state, 1)
             return
 
-        with ui.column(width=cui.Size.FILL, gap=6, align=cui.Align.CENTER):
-            with ui.row(gap=10, align=cui.Align.CENTER):
-                if ui.icon_button(
-                    cui.Icon.SHUFFLE,
-                    size=cui.ControlSize.SM,
-                    selected=state.shuffle,
-                    color=ACCENT if state.shuffle else TRANSPARENT,
-                    tooltip="Shuffle",
-                ):
-                    state.shuffle = not state.shuffle
-                if ui.icon_button(cui.Icon.SKIP_BACK, tooltip="Previous"):
-                    state.playing = (state.playing + len(TRACKS) - 1) % len(TRACKS)
-                    state.position = 0
-                if ui.icon_button(
-                    cui.Icon.PLAY if state.paused else cui.Icon.PAUSE,
-                    variant=cui.ButtonVariant.PRIMARY,
-                    size=cui.ControlSize.LG,
-                    tooltip="Play" if state.paused else "Pause",
-                ):
-                    state.paused = not state.paused
-                if ui.icon_button(cui.Icon.SKIP_FORWARD, tooltip="Next"):
-                    state.playing = (state.playing + 1) % len(TRACKS)
-                    state.position = 0
-                ui.icon_button(cui.Icon.REPEAT, size=cui.ControlSize.SM, tooltip="Repeat")
-            with ui.row(width=cui.Size.FILL, gap=12, align=cui.Align.CENTER):
-                ui.text(
-                    fmt_time(int(state.position)),
-                    size=12,
-                    color=TEXT_MUTED,
-                    tabular=True,
-                    width=cui.Size.px(36),
-                    align=cui.TextAlign.RIGHT,
-                )
-                state.position = ui.slider(
-                    "##position",
-                    value=state.position,
-                    minimum=0,
-                    maximum=seconds,
-                    width=cui.Size.FILL,
-                )
-                ui.text(
-                    fmt_time(seconds),
-                    size=12,
-                    color=TEXT_MUTED,
-                    tabular=True,
-                    width=cui.Size.px(36),
-                )
-        with ui.row(
-            width=cui.Size.px(300),
-            gap=8,
-            align=cui.Align.CENTER,
-            justify=cui.Justify.END,
-        ):
-            ui.icon_button(cui.Icon.MIC, size=cui.ControlSize.SM, tooltip="Lyrics")
-            ui.icon_button(cui.Icon.LIST, size=cui.ControlSize.SM, tooltip="Queue")
-            ui.icon(
-                cui.Icon.VOLUME_2 if state.volume > 0 else cui.Icon.VOLUME_X,
-                16,
-                TEXT_SECONDARY,
-            )
-            state.volume = ui.slider(
-                "##volume",
-                value=state.volume,
-                minimum=0,
-                maximum=100,
-                width=cui.Size.px(110),
-            )
+        transport(ui, state, track)
+        volume_controls(ui, state)
 
 
 # -- frame -----------------------------------------------------------------
 
 
 def frame(ui, state):
-    now = ui.context.time
-    dt = now - state.time if state.time > 0 else 0.0
-    if dt > 0.25:
-        dt = 0.25
-    state.time = now
-    if not state.paused:
-        state.position += dt
-        if state.position >= TRACKS[state.playing][3]:
-            state.playing = (state.playing + 1) % len(TRACKS)
-            state.position = 0
-        ui.context.request_redraw()  # keep the clock and the equalizer moving
+    tick(ui, state)
 
     if not ui.wants_keyboard() and ui.key_pressed(cui.Key.KEY_SPACE):
-        state.paused = not state.paused
+        toggle_paused(state)
 
     with ui.column(width=cui.Size.FILL, height=cui.Size.FILL, bg=BACKGROUND):
         narrow = compact(ui)
@@ -645,15 +724,55 @@ def frame(ui, state):
     )
 
 
-if __name__ == "__main__":
-    raise SystemExit(
-        run(
-            frame,
-            State(),
-            title="Tempo",
-            width=1440,
-            height=1180,
-            theme=cui.ThemeMode.DARK,
+def main():
+    parser = argparse.ArgumentParser(description="Run a PYCUI example.")
+    parser.add_argument(
+        "--shot", metavar="PNG",
+        help="render offscreen to this PNG instead of opening a window",
+    )
+    parser.add_argument(
+        "--frames", type=int, default=3,
+        help="frames rendered before the screenshot (default: 3)",
+    )
+    parser.add_argument("--dark", action="store_true", help="force the dark theme")
+    parser.add_argument("--light", action="store_true", help="force the light theme")
+    args = parser.parse_args()
+
+    # Tempo is dark unless --light is given; --dark wins if both are passed.
+    theme = (
+        cui.ThemeMode.LIGHT
+        if args.light and not args.dark
+        else cui.ThemeMode.DARK
+    )
+    state = State()
+
+    if args.shot:
+        path = Path(args.shot)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        context = cui.Context.create(
+            renderer=cui.SoftwareRenderer(),
+            theme=theme,
             accent=cui.Accent.CORAL,
         )
+        context.set_viewport(1440, 1180, 1.0)
+        ui = cui.UI(context)
+        for _ in range(args.frames):
+            context.begin_frame()
+            frame(ui, state)
+            context.end_frame()
+        context.screenshot(str(path))
+        print(f"{context.draw_data()} -> {path}")
+        return
+
+    cui.App().run(
+        lambda ui: frame(ui, state),
+        title="Tempo",
+        width=1440,
+        height=1180,
+        theme=theme,
+        accent=cui.Accent.CORAL,
     )
+
+
+if __name__ == "__main__":
+    main()

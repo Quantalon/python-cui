@@ -1,4 +1,4 @@
-"""Muse, an assistant chat, ported from CUI's ``examples/assistant.c``.
+"""Muse, an assistant chat built with CUI.
 
     python examples/assistant.py
     python examples/assistant.py --shot dev/out/assistant.png
@@ -7,26 +7,49 @@ Reasoning, a tool call, an agent plan, sources, citations and a composer.  The
 workspace panel closes below 1180 points and the chat list becomes a drawer
 below 760.
 
-Adaptations: the ``chat_composer`` wrapper drops the ``removed``, ``models`` and
-``model`` out-parameters, so attachments stay in Python state (the x buttons
-report ``REMOVE`` but cannot name the file) and the header model picker is the
-only one; ``context_meter`` ignores ``parts``; ``response_actions`` ignores
-``vote``.
+Binding gaps: the composer cannot take models or return the removed attachment
+index, so the header model picker is the only model control and attachment
+chips cannot be removed from Python state.  ``context_meter`` has no parts for
+its hover breakdown, and ``response_actions`` cannot read or write a vote, so
+only regenerate and share are handled.
 """
+
+import argparse
+from collections import namedtuple
+from pathlib import Path
 
 import cui
 
-from _common import (
-    ACCENT,
-    ACCENT_FOREGROUND,
-    BACKGROUND,
-    SURFACE,
-    SURFACE_MUTED,
-    TEXT_MUTED,
-    TEXT_SECONDARY,
-    TRANSPARENT,
-    run,
-)
+BACKGROUND = cui.Color.token(cui.Token.BACKGROUND)
+SURFACE = cui.Color.token(cui.Token.SURFACE)
+SURFACE_MUTED = cui.Color.token(cui.Token.SURFACE_MUTED)
+TEXT_SECONDARY = cui.Color.token(cui.Token.TEXT_SECONDARY)
+TEXT_MUTED = cui.Color.token(cui.Token.TEXT_MUTED)
+ACCENT = cui.Color.token(cui.Token.ACCENT)
+ACCENT_FOREGROUND = cui.Color.token(cui.Token.ACCENT_FOREGROUND)
+TRANSPARENT = cui.Color(0, 0, 0, 0)
+
+TITLE = "Muse"
+WIDTH = 1440
+HEIGHT = 900
+SIDEBAR_WIDTH = 264
+WORKSPACE_WIDTH = 330
+DRAWER_WIDTH = 300
+NARROW_WIDTH = 760
+WORKSPACE_MIN_WIDTH = 1180
+
+# The live answer's timeline, in seconds since it started.  The default state
+# has no start time and lands on the finished timeline at 99 seconds.
+REASONING_END = 2.6
+SEARCH_START = 1.2
+SEARCH_END = 3.6
+READING_START = 2.6
+READING_END = 4.2
+ANSWER_START = 3.6
+CITATIONS_START = 6.5
+ANSWER_END = 7.5
+IDLE_ELAPSED = 99.0
+SEARCH_DURATION = 1.4
 
 MODELS = (
     cui.Model("Atlas", "Longer answers, reads files and code", "New", cui.ICON_LAYERS),
@@ -59,13 +82,39 @@ ANSWER = (
     "feels quick when it is driven by springs that respond to input at once, instead of fixed length curves."
 )
 
-TODAY = ("Why immediate mode feels fast", "Quarterly report summary", "Spring presets for menus")
-WEEK = ("Gantt chart layout ideas", "Kanban drag and drop", "Color palette for charts", "Release notes draft")
-FILE_NAMES = ("quarterly-report.pdf", "metrics.csv", "notes.md")
-FILE_SIZES = ("2.4 MB", "86 KB", "4 KB")
+CHAT_GROUPS = (
+    (
+        "Today",
+        (
+            "Why immediate mode feels fast",
+            "Quarterly report summary",
+            "Spring presets for menus",
+        ),
+    ),
+    (
+        "Previous 7 days",
+        (
+            "Gantt chart layout ideas",
+            "Kanban drag and drop",
+            "Color palette for charts",
+            "Release notes draft",
+        ),
+    ),
+)
+
 SUGGESTIONS = (
     cui.PromptSuggestion(cui.ICON_CHART_BAR, "Compare with last quarter", "Revenue, churn and costs"),
     cui.PromptSuggestion(cui.ICON_LIST_CHECKS, "Turn this into a checklist", None),
+)
+
+
+WorkspaceFile = namedtuple("WorkspaceFile", "name size attached", defaults=(False,))
+
+
+WORKSPACE_FILES = (
+    WorkspaceFile("quarterly-report.pdf", "2.4 MB", attached=True),
+    WorkspaceFile("metrics.csv", "86 KB", attached=True),
+    WorkspaceFile("notes.md", "4 KB"),
 )
 
 
@@ -75,18 +124,16 @@ class State:
         self.draft = "Now compare these numbers with last quarter."
         self.asked = ""
         self.model = 0
-        self.vote = 0
-        self.started = -1.0  # when the live answer began; < 0 idle
+        self.started = -1.0  # when the live answer began; < 0 looks finished
         self.asked_once = False
-        self.files = ["quarterly-report.pdf", "metrics.csv"]
-        self.removed = -1
+        self.attachments = [file.name for file in WORKSPACE_FILES if file.attached]
         self.narrow = False
         self.drawer = False
 
 
 def sidebar(ui, state, drawer):
     with ui.column(
-        width=cui.Size.FILL if drawer else cui.Size.px(264),
+        width=cui.Size.FILL if drawer else cui.Size.px(SIDEBAR_WIDTH),
         height=cui.Size.FILL,
         bg=TRANSPARENT if drawer else SURFACE_MUTED,
         pad=0 if drawer else 12,
@@ -109,22 +156,19 @@ def sidebar(ui, state, drawer):
                 state.started = -1.0
                 state.draft = ""
 
-        ui.nav_section("Today")
-        for index, title in enumerate(TODAY):
-            if ui.nav_item(title, icon=cui.ICON_MESSAGE_SQUARE, selected=state.chat == index,
-                           group="chats"):
-                state.chat = index
-                state.drawer = False
-
-        with ui.box(height=cui.Size.px(10)):
-            pass
-
-        ui.nav_section("Previous 7 days")
-        for offset, title in enumerate(WEEK):
-            if ui.nav_item(title, icon=cui.ICON_MESSAGE_SQUARE, selected=state.chat == 3 + offset,
-                           group="chats"):
-                state.chat = 3 + offset
-                state.drawer = False
+        first = 0
+        for group, (section, titles) in enumerate(CHAT_GROUPS):
+            if group:
+                with ui.box(height=cui.Size.px(10)):
+                    pass
+            ui.nav_section(section)
+            for offset, title in enumerate(titles):
+                index = first + offset
+                if ui.nav_item(title, icon=cui.ICON_MESSAGE_SQUARE, selected=state.chat == index,
+                               group="chats"):
+                    state.chat = index
+                    state.drawer = False
+            first += len(titles)
 
         ui.spacer()
 
@@ -147,69 +191,84 @@ def sidebar(ui, state, drawer):
         ui.user_menu("Mara Quinn", body=menu_body, detail="mara@muse.dev", status="online")
 
 
-def answer_block(ui, state, key, t, live):
-    with ui.id(key):
-        thinking = live and t < 2.6
+def answer_progress(ui, t, live):
+    """Reasoning, search and reading activity while an answer is being written."""
+    thinking = live and t < REASONING_END
 
-        def reasoning_body(ui):
-            ui.text(
-                "This is about perceived speed. Two parts: how little work a frame does, and how fast input "
-                "reaches the screen.",
-                size=13.5,
-                color=TEXT_SECONDARY,
-            )
-            ui.text(
-                "Find sources on retained against immediate mode, text rendering cost and interface motion.",
-                size=13.5,
-                color=TEXT_SECONDARY,
-            )
-
-        ui.reasoning(
-            "think",
-            thinking=thinking,
-            seconds=(t if thinking else 2.6) if live else 6,
-            body=reasoning_body,
+    def reasoning_body(ui):
+        ui.text(
+            "This is about perceived speed. Two parts: how little work a frame does, and how fast input "
+            "reaches the screen.",
+            size=13.5,
+            color=TEXT_SECONDARY,
+        )
+        ui.text(
+            "Find sources on retained against immediate mode, text rendering cost and interface motion.",
+            size=13.5,
+            color=TEXT_SECONDARY,
         )
 
-        if not live or t > 1.2:
-            status = cui.TaskStatus.RUNNING if live and t < 3.6 else cui.TaskStatus.DONE
-            ui.tool_call(
-                "search",
-                "web_search",
-                icon=cui.ICON_GLOBE,
-                detail="immediate mode gui performance",
-                status=status,
-                seconds=1.4 if status == cui.TaskStatus.DONE else t - 1.2,
-                input='{"query": "immediate mode gui performance", "limit": 5}',
-                output='{"results": 3, "took_ms": 1380}',
-            )
+    ui.reasoning(
+        "think",
+        thinking=thinking,
+        seconds=min(t, REASONING_END) if live else 6,
+        body=reasoning_body,
+    )
 
-        if live and 2.6 < t < 4.2:
-            ui.agent_status("Reading 3 sources", status=cui.TaskStatus.RUNNING, seconds=t - 2.6)
+    if not live or t > SEARCH_START:
+        status = cui.TaskStatus.RUNNING if live and t < SEARCH_END else cui.TaskStatus.DONE
+        ui.tool_call(
+            "search",
+            "web_search",
+            icon=cui.ICON_GLOBE,
+            detail="immediate mode gui performance",
+            status=status,
+            seconds=SEARCH_DURATION if status == cui.TaskStatus.DONE else t - SEARCH_START,
+            input='{"query": "immediate mode gui performance", "limit": 5}',
+            output='{"results": 3, "took_ms": 1380}',
+        )
 
-        if not live or t > 3.6:
-            if live:
-                ui.typewriter("answer", ANSWER, size=15, speed=140, caret=True)
-            else:
-                ui.text(ANSWER, size=15)
+    if live and READING_START < t < READING_END:
+        ui.agent_status(
+            "Reading 3 sources",
+            status=cui.TaskStatus.RUNNING,
+            seconds=t - READING_START,
+        )
 
-            if not live or t > 6.5:
-                with ui.row(gap=6, align=cui.Align.CENTER):
-                    for index in range(3):
-                        ui.citation(index + 1, [SOURCES[index]])
 
-                ui.source_list("sources", SOURCES)
+def answer_content(ui, state, t, live):
+    """The answer text, then its citations, sources and response actions."""
+    if not live or t > ANSWER_START:
+        if live:
+            ui.typewriter("answer", ANSWER, size=15, speed=140, caret=True)
+        else:
+            ui.text(ANSWER, size=15)
 
-                act = ui.response_actions("actions", copy_text=ANSWER)
-                if act & cui.REGENERATE:
-                    state.started = ui.context.time
-                if act & cui.SHARE:
-                    ui.toast("Link copied", tone=cui.Tone.SUCCESS)
+    if live and t <= CITATIONS_START:
+        return
+
+    with ui.row(gap=6, align=cui.Align.CENTER):
+        for index, source in enumerate(SOURCES, start=1):
+            ui.citation(index, [source])
+
+    ui.source_list("sources", SOURCES)
+
+    action = ui.response_actions("actions", copy_text=ANSWER)
+    if action & cui.REGENERATE:
+        state.started = ui.context.time
+    if action & cui.SHARE:
+        ui.toast("Link copied", tone=cui.Tone.SUCCESS)
+
+
+def answer_block(ui, state, key, t, live):
+    with ui.id(key):
+        answer_progress(ui, t, live)
+        answer_content(ui, state, t, live)
 
 
 def conversation(ui, state):
     now = ui.context.time
-    t = float(now - state.started) if state.started >= 0 else 99.0
+    t = now - state.started if state.started >= 0 else IDLE_ELAPSED
 
     with ui.column(width=cui.Size.FILL, height=cui.Size.FILL):
         with ui.row(
@@ -251,7 +310,7 @@ def conversation(ui, state):
                         ui.chat_message(state.asked, mine=True)
                         answer_block(ui, state, "second", t, True)
 
-        busy = state.asked_once and t < 7.5
+        busy = state.asked_once and t < ANSWER_END
         with ui.row(
             width=cui.Size.FILL,
             justify=cui.Justify.CENTER,
@@ -264,8 +323,8 @@ def conversation(ui, state):
                     state.draft,
                     placeholder="Ask a follow up",
                     busy=busy,
-                    attachments=state.files,
-                    attachment_count=len(state.files),
+                    attachments=state.attachments,
+                    attachment_count=len(state.attachments),
                 )
                 state.draft = typed.text
                 if typed.flags & cui.SEND:
@@ -274,11 +333,7 @@ def conversation(ui, state):
                     state.asked_once = True
                     state.started = ui.context.time
                 if typed.flags & cui.STOP:
-                    state.started = ui.context.time - 99
-                # The wrapper drops the `removed` index, so this stays a no-op.
-                if typed.flags & cui.REMOVE and 0 <= state.removed < len(state.files):
-                    del state.files[state.removed]
-                    state.removed = -1
+                    state.started = ui.context.time - IDLE_ELAPSED
                 if typed.flags & cui.ATTACH:
                     ui.toast("Drop files on the window to attach them")
                 ui.text(
@@ -293,50 +348,56 @@ def conversation(ui, state):
             ui.context.request_redraw()
 
 
+def plan_status(t, start, end):
+    if t > end:
+        return cui.TaskStatus.DONE
+    if t > start:
+        return cui.TaskStatus.RUNNING
+    return cui.TaskStatus.PENDING
+
+
+def plan_steps(t):
+    return (
+        cui.PlanStep(
+            "Search for sources",
+            "3 results",
+            cui.TaskStatus.DONE if t > SEARCH_END else cui.TaskStatus.RUNNING,
+        ),
+        cui.PlanStep(
+            "Read the sources",
+            "3 of 3" if t > READING_END else "Reading",
+            plan_status(t, READING_START, READING_END),
+        ),
+        cui.PlanStep(
+            "Write the answer",
+            None,
+            plan_status(t, ANSWER_START, ANSWER_END),
+        ),
+        cui.PlanStep(
+            "Check the citations",
+            None,
+            cui.TaskStatus.DONE if t > ANSWER_END else cui.TaskStatus.PENDING,
+        ),
+    )
+
+
 def side_panel(ui, state):
     now = ui.context.time
-    t = float(now - state.started) if state.asked_once and state.started >= 0 else 99.0
+    t = now - state.started if state.asked_once and state.started >= 0 else IDLE_ELAPSED
 
-    with ui.column(width=cui.Size.px(330), height=cui.Size.FILL, bg=SURFACE, pad=20, gap=16):
+    with ui.column(width=cui.Size.px(WORKSPACE_WIDTH), height=cui.Size.FILL, bg=SURFACE, pad=20, gap=16):
         ui.text("Workspace", font=cui.MEDIUM, size=15)
-
-        steps = (
-            cui.PlanStep(
-                "Search for sources",
-                "3 results",
-                cui.TaskStatus.DONE if t > 3.6 else cui.TaskStatus.RUNNING,
-            ),
-            cui.PlanStep(
-                "Read the sources",
-                "3 of 3" if t > 4.2 else "Reading",
-                cui.TaskStatus.DONE
-                if t > 4.2
-                else cui.TaskStatus.RUNNING if t > 2.6 else cui.TaskStatus.PENDING,
-            ),
-            cui.PlanStep(
-                "Write the answer",
-                None,
-                cui.TaskStatus.DONE
-                if t > 7.5
-                else cui.TaskStatus.RUNNING if t > 3.6 else cui.TaskStatus.PENDING,
-            ),
-            cui.PlanStep(
-                "Check the citations",
-                None,
-                cui.TaskStatus.DONE if t > 7.5 else cui.TaskStatus.PENDING,
-            ),
-        )
-        ui.agent_plan("plan", steps, title="Plan")
+        ui.agent_plan("plan", plan_steps(t), title="Plan")
 
         ui.label("Files")
         with ui.column(gap=6, width=cui.Size.FILL):
-            for index in range(3):
+            for index, file in enumerate(WORKSPACE_FILES):
                 with ui.id(index):
                     with ui.row(gap=10, align=cui.Align.CENTER, width=cui.Size.FILL, pad=8,
                                 radius=12, bg=SURFACE_MUTED):
                         ui.icon(cui.ICON_FILE_TEXT, 16, TEXT_SECONDARY)
-                        ui.text(FILE_NAMES[index], size=13, width=cui.Size.FILL, nowrap=True)
-                        ui.text(FILE_SIZES[index], size=12, color=TEXT_MUTED)
+                        ui.text(file.name, size=13, width=cui.Size.FILL, nowrap=True)
+                        ui.text(file.size, size=12, color=TEXT_MUTED)
 
         ui.label("Try asking")
         pick = ui.prompt_suggestions("sugg", SUGGESTIONS, columns=1)
@@ -346,7 +407,7 @@ def side_panel(ui, state):
 
 def frame(ui, state):
     width = ui.context.size[0]
-    state.narrow = width < 760
+    state.narrow = width < NARROW_WIDTH
     if not state.narrow:
         state.drawer = False
 
@@ -355,21 +416,61 @@ def frame(ui, state):
             sidebar(ui, state, False)
             ui.separator()
         conversation(ui, state)
-        if width >= 1180:
+        if width >= WORKSPACE_MIN_WIDTH:
             ui.separator()
             side_panel(ui, state)
 
     def drawer_body(ui):
         sidebar(ui, state, True)
 
-    still_open = ui.sheet(
-        "Muse", open=state.drawer, side=cui.Side.LEFT, size=300, body=drawer_body
-    )
+    still_open = ui.sheet("Muse", open=state.drawer, side=cui.Side.LEFT, size=DRAWER_WIDTH,
+                          body=drawer_body)
     state.drawer = state.drawer and still_open
 
 
-if __name__ == "__main__":
-    raise SystemExit(
-        run(frame, State(), title="Muse", width=1440, height=900,
-            theme=cui.ThemeMode.DARK, accent=cui.Accent.NEUTRAL)
+def parse_args():
+    parser = argparse.ArgumentParser(description="Muse, a chat assistant built with CUI.")
+    parser.add_argument("--shot", metavar="PNG", help="render offscreen to this PNG instead of opening a window")
+    parser.add_argument("--frames", type=int, default=3, help="frames rendered before the screenshot (default: 3)")
+    parser.add_argument("--dark", action="store_true", help="force the dark theme")
+    parser.add_argument("--light", action="store_true", help="force the light theme")
+    return parser.parse_args()
+
+
+def main():
+    args = parse_args()
+    if args.dark:
+        theme = cui.ThemeMode.DARK
+    elif args.light:
+        theme = cui.ThemeMode.LIGHT
+    else:
+        theme = cui.ThemeMode.DARK
+
+    state = State()
+    if args.shot:
+        path = Path(args.shot)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        renderer = cui.SoftwareRenderer()
+        context = cui.Context.create(renderer=renderer, theme=theme, accent=cui.Accent.NEUTRAL)
+        context.set_viewport(WIDTH, HEIGHT, 1.0)
+        ui = cui.UI(context)
+        for _ in range(args.frames):
+            context.begin_frame()
+            frame(ui, state)
+            context.end_frame()
+        context.screenshot(str(path))
+        print(f"{context.draw_data()} -> {path}")
+        return
+
+    cui.App().run(
+        lambda ui: frame(ui, state),
+        title=TITLE,
+        width=WIDTH,
+        height=HEIGHT,
+        theme=theme,
+        accent=cui.Accent.NEUTRAL,
     )
+
+
+if __name__ == "__main__":
+    main()

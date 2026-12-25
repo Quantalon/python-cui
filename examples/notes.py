@@ -1,21 +1,31 @@
-"""Notes: a small but complete app, ported from CUI's ``examples/notes.c``.
+"""Notes: a list and an editor for quick notes.
 
     python examples/notes.py
     python examples/notes.py --shot dev/out/notes.png
 
-Split view, search, create, edit, pin and delete notes, with keyboard shortcuts
-and a command palette.  On a phone the list and the editor take turns.
+Search, create, edit, pin and delete notes, with keyboard shortcuts and a
+command palette.  On a phone the list and the editor take turns.
 """
 
+import argparse
 from pathlib import Path
 
 import cui
 
-from _common import ACCENT, BACKGROUND, SURFACE_MUTED, TEXT_MUTED, TRANSPARENT, run
+BACKGROUND = cui.Color.token(cui.Token.BACKGROUND)
+SURFACE_MUTED = cui.Color.token(cui.Token.SURFACE_MUTED)
+TEXT_MUTED = cui.Color.token(cui.Token.TEXT_MUTED)
+PIN_COLOR = cui.Color.token(cui.Token.ACCENT)
+TRANSPARENT = cui.Color(0, 0, 0, 0)
+
+WIDTH = 1100
+HEIGHT = 720
+ACCENT = cui.Accent.AMBER
 
 MAX_NOTES = 64
-TAGS = ["Personal", "Work", "Ideas"]
-FILTERS = ["All", "Personal", "Work", "Ideas"]
+TAGS = ("Personal", "Work", "Ideas")
+FILTERS = ("All",) + TAGS
+TAG_TONES = (cui.Tone.NEUTRAL, cui.Tone.INFO, cui.Tone.VIOLET)
 
 COMMANDS = [
     cui.Command("New note", cui.Icon.SQUARE_PEN, "Notes", "Ctrl N"),
@@ -26,35 +36,33 @@ COMMANDS = [
 
 
 class Note:
+    __slots__ = ("title", "body", "pinned", "tag")
+
     def __init__(self, title, body="", pinned=False, tag=0):
         self.title = title
         self.body = body
         self.pinned = pinned
         self.tag = tag
 
+    def matches(self, query):
+        return not query or query.lower() in f"{self.title} {self.body}".lower()
+
 
 class State:
+    selected = 0
+    query = ""
+    split = 0.32
+    palette = False
+    confirm_delete = False
+    filter = 0
+    one_pane = False  # a phone: the list or the open note
+    editing = False
+
     def __init__(self):
         self.notes = []
-        self.selected = 0
-        self.query = ""
-        self.split = 0.32
-        self.palette = False
-        self.confirm_delete = False
-        self.dark = False
-        self.filter = 0
-        self.one_pane = False  # a phone: the list or the open note
-        self.editing = False
 
 
 # -- model -----------------------------------------------------------------
-
-
-def matches(note, query):
-    if not query:
-        return True
-    haystack = f"{note.title} {note.body}".lower()
-    return query.lower() in haystack
 
 
 def add_note(state, title, body, tag):
@@ -73,18 +81,34 @@ def delete_selected(state):
         state.selected = len(state.notes) - 1
 
 
+def visible_notes(state):
+    """Yield the notes matching the filter and search, pinned ones first."""
+    for pinned in (True, False):
+        for index, note in enumerate(state.notes):
+            if note.pinned != pinned:
+                continue
+            if state.filter > 0 and note.tag != state.filter - 1:
+                continue
+            if note.matches(state.query):
+                yield index, note
+
+
+PREVIEW_SOFT_LIMIT = 152
+PREVIEW_LIMIT = 159
+
+
 def preview_text(body):
     """One line of the note: its lines joined with a dot, list markers dropped."""
     if not body:
         return "No content"
-    preview = ""
+    parts = []
     for line in body.split("\n"):
-        if len(preview) >= 152:
+        if len("  \u00b7  ".join(parts)) >= PREVIEW_SOFT_LIMIT:
             break
         line = line.lstrip("-* ")
         if line:
-            preview += ("  \u00b7  " if preview else "") + line
-    return preview[:159]
+            parts.append(line)
+    return "  \u00b7  ".join(parts)[:PREVIEW_LIMIT]
 
 
 def word_count(body):
@@ -111,7 +135,8 @@ def list_pane(ui, state):
         with ui.row(gap=8, pad_x=4, pad_top=4):
             ui.text("Notes", font=cui.MEDIUM, size=16, width=cui.Size.FILL, nowrap=True)
             if ui.icon_button(cui.Icon.SQUARE_PEN, tooltip="New note", shortcut="Ctrl N"):
-                add_note(state, "Untitled", "", state.filter - 1 if state.filter > 0 else 0)
+                tag = state.filter - 1 if state.filter > 0 else 0
+                add_note(state, "Untitled", "", tag)
         typed = ui.search("q", value=state.query, placeholder="Search notes",
                           size=cui.ControlSize.SM)
         state.query = typed.text
@@ -119,40 +144,29 @@ def list_pane(ui, state):
                                     size=cui.ControlSize.SM, full_width=True)
         with ui.scroll(id="list", gap=2, fade_edges=True):
             shown = 0
-            for pass_index in (0, 1):
-                row = 0
-                while row < len(state.notes):
-                    note = state.notes[row]
-                    index = row
-                    row += 1
-                    if (pass_index == 0) != note.pinned:
-                        continue
-                    if state.filter > 0 and note.tag != state.filter - 1:
-                        continue
-                    if not matches(note, state.query):
-                        continue
-                    with ui.id(index):
-                        row_icon = cui.Icon.BOOKMARK if note.pinned else cui.Icon.FILE_TEXT
-                        if ui.list_item(note.title or "Untitled",
-                                        subtitle=preview_text(note.body),
-                                        selected=state.selected == index,
-                                        icon=row_icon):
+            for index, note in visible_notes(state):
+                with ui.id(index):
+                    row_icon = cui.Icon.BOOKMARK if note.pinned else cui.Icon.FILE_TEXT
+                    if ui.list_item(note.title or "Untitled",
+                                    subtitle=preview_text(note.body),
+                                    selected=state.selected == index,
+                                    icon=row_icon):
+                        state.selected = index
+                        state.editing = True
+
+                    def note_menu(ui, note=note, index=index):
+                        if ui.menu_item("Unpin" if note.pinned else "Pin to top",
+                                        icon=cui.Icon.BOOKMARK):
+                            note.pinned = not note.pinned
+                        if ui.menu_item("Duplicate", icon=cui.Icon.COPY):
+                            add_note(state, note.title, note.body, note.tag)
+                        ui.menu_separator()
+                        if ui.menu_item("Delete", icon=cui.Icon.TRASH_2, danger=True):
                             state.selected = index
-                            state.editing = True
+                            state.confirm_delete = True
 
-                        def note_menu(ui, note=note, index=index):
-                            if ui.menu_item("Unpin" if note.pinned else "Pin to top",
-                                            icon=cui.Icon.BOOKMARK):
-                                note.pinned = not note.pinned
-                            if ui.menu_item("Duplicate", icon=cui.Icon.COPY):
-                                add_note(state, note.title, note.body, note.tag)
-                            ui.menu_separator()
-                            if ui.menu_item("Delete", icon=cui.Icon.TRASH_2, danger=True):
-                                state.selected = index
-                                state.confirm_delete = True
-
-                        ui.context_menu("note-menu", body=note_menu)
-                    shown += 1
+                    ui.context_menu("note-menu", body=note_menu)
+                shown += 1
             if shown == 0:
                 ui.empty_state("No notes found", icon=cui.Icon.SEARCH,
                                description="Try another search or create a note.")
@@ -174,15 +188,13 @@ def editor_pane(ui, state):
         with ui.row(gap=8):
             if state.one_pane and ui.icon_button(cui.Icon.CHEVRON_LEFT, tooltip="All notes"):
                 state.editing = False
-            tone = (cui.Tone.INFO if note.tag == 1
-                    else cui.Tone.VIOLET if note.tag == 2 else cui.Tone.NEUTRAL)
-            ui.badge(TAGS[note.tag], tone=tone)
+            ui.badge(TAGS[note.tag], tone=TAG_TONES[note.tag])
             ui.text("Pinned" if note.pinned else "", size=12, color=TEXT_MUTED,
                     nowrap=True, width=cui.Size.FILL)
             if ui.icon_button(cui.Icon.BOOKMARK,
                               tooltip="Unpin" if note.pinned else "Pin",
                               selected=note.pinned,
-                              color=ACCENT if note.pinned else TRANSPARENT):
+                              color=PIN_COLOR if note.pinned else TRANSPARENT):
                 note.pinned = not note.pinned
 
             def note_actions(ui, note=note):
@@ -208,6 +220,31 @@ def editor_pane(ui, state):
                                 height=-1)
             note.body = typed.text
             ui.text(f"{word_count(note.body)} words  \u00b7  {len(note.body)} characters")
+
+
+# -- commands --------------------------------------------------------------
+
+
+def command_new(state, ui):
+    add_note(state, "Untitled", "", 0)
+
+
+def command_pin_selected(state, ui):
+    if 0 <= state.selected < len(state.notes):
+        note = state.notes[state.selected]
+        note.pinned = not note.pinned
+
+
+def command_delete(state, ui):
+    state.confirm_delete = True
+
+
+def command_toggle_theme(state, ui):
+    dark = ui.get_theme_mode() == cui.ThemeMode.DARK
+    ui.set_theme(cui.ThemeMode.LIGHT if dark else cui.ThemeMode.DARK)
+
+
+COMMAND_ACTIONS = (command_new, command_pin_selected, command_delete, command_toggle_theme)
 
 
 # -- frame -----------------------------------------------------------------
@@ -254,39 +291,62 @@ def frame(ui, state):
     state.confirm_delete = state.confirm_delete and still_open
 
     chosen, state.palette = ui.command_palette(COMMANDS, open=state.palette)
-    if chosen == 0:
-        add_note(state, "Untitled", "", 0)
-    elif chosen == 1:
-        if 0 <= state.selected < len(state.notes):
-            note = state.notes[state.selected]
-            note.pinned = not note.pinned
-    elif chosen == 2:
-        state.confirm_delete = True
-    elif chosen == 3:
-        state.dark = ui.get_theme_mode() != cui.ThemeMode.DARK
-        ui.set_theme(cui.ThemeMode.DARK if state.dark else cui.ThemeMode.LIGHT)
+    if chosen >= 0:
+        COMMAND_ACTIONS[chosen](state, ui)
+
+
+SEED_NOTES = (
+    ("Launch checklist",
+     "Ship the 1.0 release.\n\n- Final pass on docs\n- Record the demo video\n"
+     "- Write the announcement post\n- Celebrate", True, 1),
+    ("Reading list",
+     "The Design of Everyday Things\nA Pattern Language\n"
+     "The Art of Computer Programming", False, 0),
+    ("App ideas",
+     "A calm habit tracker with springy check marks. A tiny music player that "
+     "lives in the menu bar.", False, 2),
+    ("Meeting notes",
+     "Discussed the roadmap for Q1. Focus on accessibility, keyboard support "
+     "and docs.", False, 1),
+)
 
 
 def seed(state):
-    add_note(state, "Launch checklist",
-             "Ship the 1.0 release.\n\n- Final pass on docs\n- Record the demo video\n"
-             "- Write the announcement post\n- Celebrate", 1)
-    add_note(state, "Reading list",
-             "The Design of Everyday Things\nA Pattern Language\n"
-             "The Art of Computer Programming", 0)
-    add_note(state, "App ideas",
-             "A calm habit tracker with springy check marks. A tiny music player that "
-             "lives in the menu bar.", 2)
-    add_note(state, "Meeting notes",
-             "Discussed the roadmap for Q1. Focus on accessibility, keyboard support "
-             "and docs.", 1)
-    state.notes[0].pinned = True
+    state.notes = [Note(title, body, pinned, tag) for title, body, pinned, tag in SEED_NOTES]
     state.selected = 0
     state.editing = False  # a phone opens on the list
 
 
+def parse_args():
+    parser = argparse.ArgumentParser(description="Run a PYCUI example.")
+    parser.add_argument("--shot", metavar="PNG", help="render offscreen to this PNG instead of opening a window")
+    parser.add_argument("--frames", type=int, default=3, help="frames rendered before the screenshot (default: 3)")
+    parser.add_argument("--dark", action="store_true", help="force the dark theme")
+    parser.add_argument("--light", action="store_true", help="force the light theme")
+    return parser.parse_args()
+
+
+def main():
+    args = parse_args()
+    state = State()
+    seed(state)
+    theme = cui.ThemeMode.DARK if args.dark else cui.ThemeMode.LIGHT
+    if args.shot:
+        path = Path(args.shot)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        context = cui.Context.create(renderer=cui.SoftwareRenderer(), theme=theme, accent=ACCENT)
+        context.set_viewport(WIDTH, HEIGHT, 1.0)
+        ui = cui.UI(context)
+        for _ in range(args.frames):
+            context.begin_frame()
+            frame(ui, state)
+            context.end_frame()
+        context.screenshot(str(path))
+        print(f"{context.draw_data()} -> {path}")
+        return
+    cui.App().run(lambda ui: frame(ui, state), title="Notes", width=WIDTH, height=HEIGHT,
+                  theme=theme, accent=ACCENT)
+
+
 if __name__ == "__main__":
-    app_state = State()
-    seed(app_state)
-    raise SystemExit(run(frame, app_state, title="Notes", width=1100, height=720,
-                          accent=cui.Accent.AMBER))
+    main()

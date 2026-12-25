@@ -1,17 +1,18 @@
 """A complete CUI screen in Python: render it offscreen to a PNG.
 
-    python examples/components.py out.png [--dark]
+    python examples/components.py
+    python examples/components.py out.png --dark
+    python examples/components.py out.png --light --frames 5
 
 It shows the shape of a PYCUI app: state in a plain class, one ``frame(ui)``
 function built from the ``with``-style containers, and the CUI widgets doing
 the drawing.
 """
 
-import sys
+import argparse
+from pathlib import Path
 
 import cui
-
-from _common import run
 
 
 class State:
@@ -49,7 +50,32 @@ def frame(ui, state):
         state.tab = ui.tabs("tabs", ["Overview", "Activity", "Settings"], index=state.tab)
 
 
+def main():
+    parser = argparse.ArgumentParser(description="Render a PYCUI account-settings screen to a PNG.")
+    parser.add_argument("output", nargs="?", default="components.png", metavar="PNG",
+                        help="output PNG file (default: components.png)")
+    parser.add_argument("--frames", type=int, default=3, help="frames rendered before the screenshot (default: 3)")
+    theme = parser.add_mutually_exclusive_group()
+    theme.add_argument("--dark", action="store_true", help="use the dark theme")
+    theme.add_argument("--light", action="store_true", help="use the light theme (default)")
+    args = parser.parse_args()
+
+    path = Path(args.output)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    context = cui.Context.create(
+        renderer=cui.SoftwareRenderer(),
+        theme=cui.ThemeMode.DARK if args.dark else cui.ThemeMode.LIGHT,
+    )
+    context.set_viewport(560, 520, 1.0)
+    ui = cui.UI(context)
+    state = State()
+    for _ in range(args.frames):
+        context.begin_frame()
+        frame(ui, state)
+        context.end_frame()
+    context.screenshot(str(path))
+    print(f"{context.draw_data()} -> {path}")
+
+
 if __name__ == "__main__":
-    path = sys.argv[1] if len(sys.argv) > 1 else "components.png"
-    raise SystemExit(run(frame, State(), title="Components", width=560, height=520,
-                         argv=["--shot", path, *sys.argv[2:]]))
+    main()

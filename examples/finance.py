@@ -7,26 +7,25 @@ Top navigation, a balance chart, a painted payment card, budgets, savings
 goals and recent transactions, dark with the green accent.
 """
 
+import argparse
+from pathlib import Path
+
 import cui
 
-from _common import (
-    ACCENT,
-    ACCENT_FOREGROUND,
-    BACKGROUND,
-    DANGER,
-    FOREGROUND,
-    SUCCESS,
-    TEXT_MUTED,
-    TEXT_SECONDARY,
-    TRANSPARENT,
-    run,
-)
+BACKGROUND = cui.Color.token(cui.Token.BACKGROUND)
+FOREGROUND = cui.Color.token(cui.Token.FOREGROUND)
+TEXT_SECONDARY = cui.Color.token(cui.Token.TEXT_SECONDARY)
+TEXT_MUTED = cui.Color.token(cui.Token.TEXT_MUTED)
+ACCENT = cui.Color.token(cui.Token.ACCENT)
+ACCENT_FOREGROUND = cui.Color.token(cui.Token.ACCENT_FOREGROUND)
+SUCCESS = cui.Color.token(cui.Token.SUCCESS)
+DANGER = cui.Color.token(cui.Token.DANGER)
+TRANSPARENT = cui.Color(0, 0, 0, 0)
 
 TABS = ["Overview", "Accounts", "Payments", "Cards", "Insights"]
 
 MONTHS = ["Dec", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov"]
 BALANCE = [31.2, 32.8, 32.1, 34.6, 36.0, 35.2, 38.4, 40.1, 39.3, 42.8, 45.1, 48.2]
-SPENT = [4.1, 3.8, 4.4, 3.9, 4.2, 4.6, 3.7, 4.0, 4.5, 3.6, 3.9, 3.4]
 
 # merchant, category, icon, when, amount, tone
 TXNS = [
@@ -46,6 +45,7 @@ COMMANDS = [
     cui.Command("Download statement", cui.Icon.DOWNLOAD, "Actions", None),
 ]
 
+# name, icon, spent, limit
 BUDGETS = [
     ("Groceries", cui.Icon.SHOPPING_CART, 640.0, 800.0),
     ("Dining out", cui.Icon.GIFT, 420.0, 400.0),
@@ -53,34 +53,39 @@ BUDGETS = [
     ("Entertainment", cui.Icon.MUSIC, 186.0, 200.0),
 ]
 
+# name, caption, progress
 GOALS = [
     ("Japan trip", "$3,240 of $4,000", 0.81),
     ("New laptop", "$1,100 of $2,400", 0.46),
     ("Emergency", "$9,800 of $10k", 0.98),
 ]
 
-SPEND_VALUES = [1850.0, 640.0, 420.0, 310.0]
-SPEND_NAMES = ["Housing", "Groceries", "Dining", "Other"]
-
-# tone -> the token used for the transaction icon and its tint, as in C.
-TONE_TOKENS = [
-    cui.Token.TEXT_SECONDARY,
-    cui.Token.INFO,
-    cui.Token.SUCCESS,
-    cui.Token.WARNING,
-    cui.Token.DANGER,
-    cui.Token.SERIES_2,
-    cui.Token.SERIES_3,
-    cui.Token.SERIES_4,
-    cui.Token.ACCENT,
+# name, amount
+SPENDING = [
+    ("Housing", 1850.0),
+    ("Groceries", 640.0),
+    ("Dining", 420.0),
+    ("Other", 310.0),
 ]
+
+# transaction tone -> the token used for its icon and tint.
+TONE_TOKENS = {
+    cui.Tone.NEUTRAL: cui.Token.TEXT_SECONDARY,
+    cui.Tone.INFO: cui.Token.INFO,
+    cui.Tone.SUCCESS: cui.Token.SUCCESS,
+    cui.Tone.WARNING: cui.Token.WARNING,
+    cui.Tone.DANGER: cui.Token.DANGER,
+    cui.Tone.VIOLET: cui.Token.SERIES_2,
+    cui.Tone.TEAL: cui.Token.SERIES_3,
+    cui.Tone.ROSE: cui.Token.SERIES_4,
+    cui.Tone.ACCENT: cui.Token.ACCENT,
+}
 
 
 class State:
     def __init__(self):
         self.tab = 0
-        self.range = 2
-        self.card = 0
+        self.period = 2
         self.frozen = False
         self.palette = False
         self.search = ""
@@ -162,12 +167,9 @@ def balance_card(ui, s):
                     ui.badge("+6.9%", tone=cui.Tone.SUCCESS, icon=cui.Icon.TRENDING_UP)
                 ui.text("+$3,104 since last month across 4 accounts",
                         size=13, color=TEXT_MUTED)
-            s.range = ui.segmented("range", ["1M", "6M", "1Y", "All"],
-                                   index=s.range, size=cui.ControlSize.SM)
-        # The C builds a Balance and a Spending series but passes count = 1,
-        # so only Balance is drawn.
-        series = [cui.Series("Balance", BALANCE), cui.Series("Spending", SPENT)]
-        ui.line_chart("balance", series[:1], labels=MONTHS, label_count=12,
+            s.period = ui.segmented("range", ["1M", "6M", "1Y", "All"],
+                                    index=s.period, size=cui.ControlSize.SM)
+        ui.line_chart("balance", [cui.Series("Balance", BALANCE)], labels=MONTHS, label_count=12,
                       area=True, smooth=True, height=236, format="$%.0fk",
                       no_legend=True)
 
@@ -206,7 +208,8 @@ def spending_card(ui):
                 ui.text("November, by category", size=12, color=TEXT_SECONDARY)
             ui.menu("Options", body=options, icon=cui.Icon.ELLIPSIS, icon_only=True,
                     variant=cui.ButtonVariant.GHOST, placement=cui.Placement.BOTTOM_END)
-        ui.donut_chart("spend", values=SPEND_VALUES, labels=SPEND_NAMES,
+        ui.donut_chart("spend", values=[amount for _, amount in SPENDING],
+                       labels=[name for name, _ in SPENDING],
                        height=150, format="$%.0f")
 
 
@@ -318,6 +321,41 @@ def frame(ui, state):
         ui.toast(COMMANDS[choice].title, tone=cui.Tone.SUCCESS)
 
 
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Run the Halden finance dashboard.")
+    parser.add_argument("--shot", metavar="PNG",
+                        help="render offscreen to this PNG instead of opening a window")
+    parser.add_argument("--frames", type=int, default=3,
+                        help="frames rendered before the screenshot (default: 3)")
+    parser.add_argument("--dark", action="store_true", help="force the dark theme")
+    parser.add_argument("--light", action="store_true", help="force the light theme")
+    args = parser.parse_args(argv)
+
+    theme = cui.ThemeMode.DARK
+    if args.light and not args.dark:
+        theme = cui.ThemeMode.LIGHT
+    state = State()
+
+    if args.shot:
+        path = Path(args.shot)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        context = cui.Context.create(renderer=cui.SoftwareRenderer(), theme=theme,
+                                     accent=cui.Accent.GREEN)
+        context.set_viewport(1440, 940, 1.0)
+        ui = cui.UI(context)
+        for _ in range(args.frames):
+            context.begin_frame()
+            frame(ui, state)
+            context.end_frame()
+        context.screenshot(str(path))
+        print(f"{context.draw_data()} -> {path}")
+        return 0
+
+    app = cui.App()
+    app.run(lambda ui: frame(ui, state), title="Halden", width=1440, height=940,
+            theme=theme, accent=cui.Accent.GREEN)
+    return 0
+
+
 if __name__ == "__main__":
-    raise SystemExit(run(frame, State(), title="Halden", width=1440, height=940,
-                          theme=cui.ThemeMode.DARK, accent=cui.Accent.GREEN))
+    main()
