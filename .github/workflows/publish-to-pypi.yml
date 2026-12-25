@@ -94,7 +94,7 @@ jobs:
       # pinned because a cibuildwheel minor release can add or drop builds.
       - uses: pypa/cibuildwheel@v4.3.5
         env:
-          CIBW_BUILD: "cp39-* cp310-* cp311-* cp312-* cp313-* cp314-*"
+          CIBW_BUILD: "cp39-* cp310-* cp311-* cp312-* cp313-* cp314-* cp315-*"
           CIBW_SKIP: "*-musllinux_* *-win32 *_i686 pp*"
           CIBW_ARCHS: auto
           # The generated API check needs libclang and the CUI headers, so it
