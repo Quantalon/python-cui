@@ -22,7 +22,7 @@ from __future__ import annotations
 import sys as _sys
 
 from ._gen import constants as _constants
-from ._cui import App, Context, DrawData, SoftwareRenderer, file_dialog
+from ._cui import App, Context, DrawData, SoftwareRenderer, file_dialog, open_url
 from ._types import (
     CanvasResult,
     ChartAnnotation,
@@ -41,10 +41,11 @@ from ._types import (
     TextMetrics,
     TextResult,
     Vec2,
+    WindowPlacement,
 )
 
-__version__ = "1.4.0.0"
-CUI_VERSION = "1.4.0"
+__version__ = "1.6.0.0"
+CUI_VERSION = "1.6.0"
 
 # Every enum and icon constant from CUI's headers: ThemeMode, Accent, Token,
 # ButtonVariant, ControlSize, Tone, Key, Mod, ICON_PLUS, ...
@@ -80,8 +81,10 @@ __all__ = [
     "TextResult",
     "UI",
     "Vec2",
+    "WindowPlacement",
     "__version__",
     "file_dialog",
+    "open_url",
 ]
 __all__ += [name for name in vars(_constants) if not name.startswith("_")]
 __all__ += [name for name in vars(_sys.modules[__name__]) if name[:1].isupper() and name not in __all__]

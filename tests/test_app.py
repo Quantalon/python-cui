@@ -89,3 +89,105 @@ def test_the_loop_releases_the_gil():
         running.clear()
         thread.join(timeout=1.0)
     assert counter["ticks"] > 20, counter
+
+
+def test_window_state_placement_and_appearance_controls():
+    app = cui.App().create(
+        title="PYCUI 1.6 window", width=320, height=220, hidden=True,
+        app_id="org.example.pycui.tests",
+    )
+    try:
+        assert app.window_state in tuple(cui.WindowState)
+        assert app.custom_title_bar is False
+        assert int(app.backdrop) == int(cui.WindowBackdrop.NONE)
+        placement = app.placement()
+        assert isinstance(placement, cui.WindowPlacement)
+        assert (placement.width, placement.height) == (320, 220)
+        app.backdrop_opacity = 200
+        assert app.backdrop_opacity == 200
+        app.set_position(40, 60)
+        app.follow_system_theme(False)
+        app.set_sw_threads(1)
+        app.set_intercept_close(True)
+        assert app.close_requested is False
+        app.set_intercept_close(False)
+    finally:
+        app.close()
+
+
+def test_run_accepts_a_backdrop_and_new_desc_fields():
+    app = cui.App()
+    frames = []
+
+    def frame(ui):
+        frames.append(ui.context.frame_count)
+        ui.context.request_wakeup(0.01)
+        with ui.column():
+            ui.text("backdrop run")
+        if len(frames) >= 2:
+            app.quit()
+
+    rc = app.run(
+        frame,
+        title="PYCUI backdrop run",
+        width=280,
+        height=160,
+        hidden=True,
+        backdrop=cui.WindowBackdrop.TRANSLUCENT,
+        backdrop_opacity=128,
+        load_system_cjk=False,
+        fullscreen=False,
+        custom_title_bar=False,
+    )
+    assert rc == 0
+    assert len(frames) >= 2
+
+
+def test_loop_form_with_live_frame_and_wake():
+    import threading
+    import time
+
+    app = cui.App().create(title="PYCUI loop", width=260, height=160, hidden=True)
+    live_frames = []
+    try:
+        app.set_live_frame(lambda ui: live_frames.append(ui.context.frame_count))
+        ui = cui.UI(app.context)
+
+        def ticker():
+            for _ in range(4):
+                time.sleep(0.01)
+                app.wake()
+
+        thread = threading.Thread(target=ticker)
+        thread.start()
+        frames = 0
+        for _ in range(3):
+            app.context.request_wakeup(0.01)
+            if not app.frame():
+                break
+            frames += 1
+            with ui.column():
+                ui.text("loop form")
+        thread.join(timeout=2.0)
+        app.set_live_frame(None)
+        assert frames >= 1
+        assert isinstance(live_frames, list)
+    finally:
+        app.close()
+
+
+def test_app_screenshot_into_a_writable_buffer():
+    app = cui.App().create(title="PYCUI screenshot", width=200, height=120, hidden=True)
+    try:
+        ui = cui.UI(app.context)
+        app.context.request_wakeup(0.01)
+        assert app.frame()
+        with ui.column(pad=8):
+            ui.text("app screenshot")
+        pixels = bytearray(200 * 120 * 4)
+        assert app.screenshot(pixels, 200, 120) is True
+        assert any(pixels)
+        with pytest.raises(ValueError):
+            app.screenshot(bytearray(16), 200, 120)
+    finally:
+        app.close()

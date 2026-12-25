@@ -2,9 +2,9 @@
 
 Produced by `tools/gen_cui.py`; regenerated with the bindings.
 
-- callable CUI functions: **500**
-- wrapped: **429** (369 generated, 60 hand-written)
-- left to phase 3: **71**
+- callable CUI functions: **621**
+- wrapped: **534** (451 generated, 83 hand-written)
+- left to phase 3: **87**
 
 Wrapped functions take the context first, option structs as keyword
 arguments, and return out-parameters alongside the C return value.
@@ -13,24 +13,47 @@ arguments, and return out-parameters alongside the C return value.
 
 | function | why |
 | --- | --- |
+| `cui_app_backdrop` | wrapped by hand in `_cui.pyx` |
+| `cui_app_backdrop_opacity` | wrapped by hand in `_cui.pyx` |
 | `cui_app_backend` | wrapped by hand in `_cui.pyx` |
+| `cui_app_close_requested` | wrapped by hand in `_cui.pyx` |
 | `cui_app_create` | wrapped by hand in `_cui.pyx` |
+| `cui_app_create_with_backdrop` | wrapped by hand in `_cui.pyx` |
+| `cui_app_custom_title_bar` | wrapped by hand in `_cui.pyx` |
 | `cui_app_destroy` | wrapped by hand in `_cui.pyx` |
 | `cui_app_file_dialog` | wrapped by hand in `_cui.pyx` |
+| `cui_app_follow_system_theme` | wrapped by hand in `_cui.pyx` |
 | `cui_app_frame` | wrapped by hand in `_cui.pyx` |
+| `cui_app_fullscreen` | wrapped by hand in `_cui.pyx` |
 | `cui_app_is_software` | wrapped by hand in `_cui.pyx` |
+| `cui_app_maximize` | wrapped by hand in `_cui.pyx` |
+| `cui_app_minimize` | wrapped by hand in `_cui.pyx` |
+| `cui_app_native_display` | wrapped by hand in `_cui.pyx` |
 | `cui_app_native_window` | wrapped by hand in `_cui.pyx` |
 | `cui_app_open_url` | wrapped by hand in `_cui.pyx` |
+| `cui_app_placement` | wrapped by hand in `_cui.pyx` |
 | `cui_app_quit` | wrapped by hand in `_cui.pyx` |
+| `cui_app_restore` | wrapped by hand in `_cui.pyx` |
 | `cui_app_run` | wrapped by hand in `_cui.pyx` |
+| `cui_app_run_with_backdrop` | wrapped by hand in `_cui.pyx` |
 | `cui_app_screenshot` | wrapped by hand in `_cui.pyx` |
+| `cui_app_set_backdrop` | wrapped by hand in `_cui.pyx` |
+| `cui_app_set_backdrop_opacity` | wrapped by hand in `_cui.pyx` |
+| `cui_app_set_custom_title_bar` | wrapped by hand in `_cui.pyx` |
+| `cui_app_set_intercept_close` | wrapped by hand in `_cui.pyx` |
+| `cui_app_set_live_frame` | wrapped by hand in `_cui.pyx` |
+| `cui_app_set_position` | wrapped by hand in `_cui.pyx` |
 | `cui_app_set_size` | wrapped by hand in `_cui.pyx` |
+| `cui_app_set_sw_threads` | wrapped by hand in `_cui.pyx` |
 | `cui_app_set_title` | wrapped by hand in `_cui.pyx` |
 | `cui_app_size` | wrapped by hand in `_cui.pyx` |
 | `cui_app_ui` | wrapped by hand in `_cui.pyx` |
+| `cui_app_wake` | wrapped by hand in `_cui.pyx` |
+| `cui_app_window_state` | wrapped by hand in `_cui.pyx` |
 | `cui_bar_chart_ex` | wrapped by hand in `_cui.pyx` |
 | `cui_begin_frame` | wrapped by hand in `_cui.pyx` |
 | `cui_canvas` | wrapped by hand in `_cui.pyx` |
+| `cui_canvas_ex` | wrapped by hand in `_cui.pyx` |
 | `cui_create` | wrapped by hand in `_cui.pyx` |
 | `cui_delta_time` | wrapped by hand in `_cui.pyx` |
 | `cui_destroy` | wrapped by hand in `_cui.pyx` |
@@ -87,12 +110,17 @@ arguments, and return out-parameters alongside the C return value.
 | `cui_curve_editor_ex` | returns `cui_curve_result` |
 | `cui_diff_compute` | needs caller-allocated struct storage |
 | `cui_diff_view_ex` | returns `cui_diff_result` |
+| `cui_diff_view_rows` | takes a caller-owned struct array sized by a separate capacity argument |
+| `cui_diff_words` | takes a caller-owned struct array sized by a separate capacity argument |
+| `cui_dispatch_input` | parameter `route` has type `cui_input_route_fn` |
 | `cui_doc_tabs_ex` | returns `cui_doc_tabs_result` |
 | `cui_feature_flags_ex` | needs caller-allocated struct storage |
 | `cui_file_browser_ex` | returns `cui_file_browser_result` |
 | `cui_filter_bar` | takes `const cui_filter_field *`, a data array of a struct with pointers |
 | `cui_flame_graph_ex` | returns `cui_flame_result` |
 | `cui_flame_sort` | needs caller-allocated struct storage |
+| `cui_frame_alloc` | returns `void *` |
+| `cui_frame_strdup` | returns `char *` |
 | `cui_fs_list` | needs caller-allocated struct storage |
 | `cui_gantt_ex` | needs caller-allocated struct storage |
 | `cui_get_strings` | returns `const cui_strings *` |
@@ -102,16 +130,24 @@ arguments, and return out-parameters alongside the C return value.
 | `cui_gl_is_software` | takes `const cui_gl_renderer *`, a binding-owned type |
 | `cui_gl_read_pixels` | takes `cui_gl_renderer *`, a binding-owned type |
 | `cui_gl_render` | takes `cui_gl_renderer *`, a binding-owned type |
+| `cui_gpu_create` | returns `cui_gpu_renderer *` |
+| `cui_gpu_destroy` | takes `cui_gpu_renderer *`, an opaque handle type |
+| `cui_gpu_iface` | takes `cui_gpu_renderer *`, an opaque handle type |
+| `cui_gpu_render` | takes `cui_gpu_renderer *`, an opaque handle type |
+| `cui_gpu_render_capture` | takes `cui_gpu_renderer *`, an opaque handle type |
 | `cui_gradient_editor_ex` | returns `cui_gradient_result` |
 | `cui_graph_view_ex` | returns `cui_graph_result` |
 | `cui_hex_view_ex` | returns `cui_hex_result` |
 | `cui_keymap_ex` | returns `cui_keymap_result` |
+| `cui_kv_editor_ex` | takes a caller-owned struct array sized by a separate capacity argument |
 | `cui_log_append` | variadic C function |
 | `cui_log_appendv` | needs a C callback |
 | `cui_log_get` | takes `const cui_log_buffer *`, a data array of a struct with pointers |
 | `cui_log_init` | text buffer without a context to own it |
+| `cui_markdown_apply_task` | edits a caller-owned markdown text buffer in place |
 | `cui_markdown_ex` | returns `cui_markdown_result` |
 | `cui_month_calendar_ex` | returns `cui_month_result` |
+| `cui_otp_input` | takes a caller-owned char buffer with an int capacity, not a size_t cap pair |
 | `cui_path_bar_ex` | returns `cui_path_bar_result` |
 | `cui_pipeline_ex` | returns `cui_pipeline_result` |
 | `cui_problems_ex` | returns `cui_problems_result` |
@@ -124,9 +160,11 @@ arguments, and return out-parameters alongside the C return value.
 | `cui_request_bar_ex` | returns `cui_request_bar_result` |
 | `cui_scatter_chart_ex` | takes `const cui_scatter_series *`, a data array of a struct with pointers |
 | `cui_schedule_picker_ex` | returns `cui_schedule_result` |
+| `cui_set_input_hook` | parameter `hook` has type `cui_input_hook_fn` |
 | `cui_set_platform` | takes `const cui_platform_iface *`, a binding-owned type |
 | `cui_set_strings` | takes `const cui_strings *`, a binding-owned type |
 | `cui_signature_points` | parameter `points` has type `const cui_vec2 **` |
+| `cui_spinner` | covered by `cui_spinner_ex` (Python name `spinner`) |
 | `cui_stack_trace_ex` | takes `const cui_stack_frame *`, a data array of a struct with pointers |
 | `cui_state` | returns `void *` |
 | `cui_state_on_free` | needs a C callback |
@@ -141,6 +179,7 @@ arguments, and return out-parameters alongside the C return value.
 | `cui_timeline_editor_ex` | needs caller-allocated struct storage |
 | `cui_trace_sort` | needs caller-allocated struct storage |
 | `cui_trace_view_ex` | needs caller-allocated struct storage |
+| `cui_tree_move` | needs caller-allocated struct storage |
 | `cui_tree_sort` | needs caller-allocated struct storage |
 | `cui_tree_table_begin_ex` | needs caller-allocated struct storage |
 | `cui_tree_table_end` | returns `cui_tree_table_events` |

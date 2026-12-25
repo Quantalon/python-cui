@@ -26,6 +26,7 @@ __all__ = [
     "CanvasResult",
     "DotChartResult",
     "EventTrackResult",
+    "WindowPlacement",
 ]
 
 
@@ -230,6 +231,23 @@ class KeyCombo(NamedTuple):
     key: int = 0
 
 
+class WindowPlacement(NamedTuple):
+    """Where a window is (or reopens) when it is not maximized, minimized or fullscreen.
+
+    ``x`` and ``y`` are the top-left corner of the content in desktop
+    coordinates; ``width`` and ``height`` are logical points.  ``state`` is a
+    :class:`cui.WindowState` value: the state the window is in or comes back in.
+    ``has_position`` is false when the system picks the place (Wayland).
+    """
+
+    x: int = 0
+    y: int = 0
+    width: int = 0
+    height: int = 0
+    state: int = 0
+    has_position: bool = False
+
+
 class Series(NamedTuple):
     """One line or bar in a chart: a legend name, the values and an optional color."""
 
@@ -255,6 +273,7 @@ class ChartAnnotation(NamedTuple):
     label: str | None = None
     detail: str | None = None
     accent: bool = False
+    color: Color | None = None
 
 
 class CanvasResult(NamedTuple):

@@ -71,6 +71,8 @@ def test_draw_data_is_reported(ctx):
     assert dd.vertex_count > 0
     assert dd.command_count > 0
     assert dd.font_atlas != 0
+    assert isinstance(dd.scroll_blit_count, int)
+    assert dd.scroll_blit_count >= 0
 
 
 def test_software_renderer_render_to_buffer(ctx):

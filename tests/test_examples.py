@@ -21,6 +21,8 @@ EXAMPLES = [
     "tracker",
     "finance",
     "caffeine",
+    "backdrop",
+    "titlebar",
 ]
 
 

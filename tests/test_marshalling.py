@@ -129,3 +129,54 @@ def test_out_parameters_are_returned(ctx):
     changed, index = _api.select(ctx, "pick", ["a", "b"], index=1)
     assert index == 1
     ctx.end_frame()
+
+
+def test_caller_owned_arrays_round_trip(ctx):
+    """Array parameters are real C arrays of `count` items, not one local."""
+    ui = cui.UI(ctx)
+    colors = [Color(255, 0, 0), Color(0, 255, 0), Color(0, 0, 255)]
+    locked = [False, True, False]
+    ctx.begin_frame()
+    with ui.column():
+        flags, new_colors, new_locked = _api.palette_strip(ctx, "palette", colors, locked, 3)
+        assert flags == 0
+        assert new_colors == colors
+        assert new_locked == locked
+        changed, values = _api.prop_vec(ctx, "vector", [1.0, 2.0, 3.0], 3)
+        assert changed is False
+        assert values == [1.0, 2.0, 3.0]
+        assert _api.reorder_begin(ctx, "order", [2, 0, 1], 3) == [2, 0, 1]
+    ctx.end_frame()
+
+
+def test_caller_owned_array_length_is_checked(ctx):
+    ctx.begin_frame()
+    with pytest.raises(ValueError):
+        _api.prop_vec(ctx, "vector", [1.0], 3)
+    ctx.end_frame()
+
+
+def test_context_free_numeric_array():
+    """cui_voice_resample takes no context and writes into a C array."""
+    written, out = _api.voice_resample([0.0, 0.5, 1.0, 0.2], [0.0, 0.0], 2)
+    assert written == 2
+    assert out == pytest.approx([0.5, 1.0])
+
+
+def test_pointer_valued_options_are_not_silently_ignored(ctx):
+    """A field the binding cannot marshal is not accepted and dropped."""
+    ctx.begin_frame()
+    with pytest.raises(TypeError):
+        _api.metric(ctx, "Metric", "42", spark=[1.0, 2.0], spark_count=2)
+    with pytest.raises(TypeError):
+        _api.tabs(ctx, "tabs", ["a", "b"], index=0, unknown_option=True)
+    ctx.end_frame()
+
+
+def test_spinner_is_the_full_ex_wrapper(ctx):
+    """cui_spinner_ex must not be shadowed by the legacy C function of the same name."""
+    ui = cui.UI(ctx)
+    ctx.begin_frame()
+    ui.spinner(18.0, style=cui.SpinnerStyle.DOT_MATRIX, color=cui.Color(200, 80, 60))
+    ctx.end_frame()
+    assert ctx.draw_data().vertex_count > 0

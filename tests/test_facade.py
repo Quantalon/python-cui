@@ -156,3 +156,20 @@ def test_every_facade_component_draws(ctx):
 
     assert len(checks) > 20
     assert ctx.draw_data().vertex_count > 500
+
+
+def test_facade_helpers_for_cui_16(ctx):
+    ui = cui.UI(ctx)
+    ctx.begin_frame()
+    with ui.column(pad=8, gap=6):
+        with ui.title_bar("title", title="Workspace"):
+            ui.text("title contents")
+        with ui.skeleton_group(dither=True):
+            ui.skeleton(120.0, 10.0)
+        with ui.click_on_press():
+            ui.button("click")
+        with ui.column(radius_tl=6, radius_br=10):
+            ui.text("per-corner radius")
+        ui.spinner(18.0, style=cui.SpinnerStyle.RADAR)
+    ctx.end_frame()
+    assert ctx.draw_data().vertex_count > 0

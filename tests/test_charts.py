@@ -103,3 +103,39 @@ def test_font_scale_round_trips():
     context.font_scale = 1.15
     assert context.font_scale == pytest.approx(1.15, rel=1e-4)
     context.end_frame()
+
+
+def test_cui_16_chart_options_and_canvas_focus():
+    """Dither fills, x_min/x_max annotations, colored annotations and focusable canvases."""
+    context, ui = make_context(640.0, 520.0)
+    seen = []
+
+    def paint(rect: cui.Rect) -> None:
+        seen.append(rect)
+        ui.draw_rect(rect, cui.Color(20, 30, 40, 255))
+
+    context.begin_frame()
+    with ui.column(pad=12, gap=10, width=cui.Size.FILL):
+        ui.line_chart(
+            "dither-line",
+            [cui.Series("load", [1, 3, 2, 4], color=cui.Color(80, 140, 220, 255))],
+            dither=True,
+            x_min=10.0,
+            x_max=13.0,
+            height=110,
+            annotations=[
+                cui.ChartAnnotation(
+                    cui.AnnotationKind.POINT,
+                    11.5,
+                    3.0,
+                    "peak",
+                    "detail",
+                    False,
+                    cui.Color(220, 70, 60, 255),
+                )
+            ],
+        )
+        ui.canvas("focused-canvas", 120, 60, paint, focusable=True, component_input=True)
+    context.end_frame()
+    assert seen and seen[0].w == pytest.approx(120)
+    assert context.draw_data().vertex_count > 0

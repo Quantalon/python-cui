@@ -106,3 +106,19 @@ def test_many_components_stay_fast(ctx):
     elapsed = time.perf_counter() - start
     # 200 components x 20 frames; the wrapper layer must not dominate.
     assert elapsed < 2.0
+
+
+def test_incremental_software_renderer_reports_damage(renderer):
+    ctx = cui.Context.create(renderer=renderer)
+    ctx.set_viewport(300, 200, 1)
+    renderer.set_incremental(True)
+    frame(ctx, build)
+    image = bytearray(300 * 200 * 4)
+    renderer.render_to(ctx.draw_data(), image)
+    damage = renderer.last_damage()
+    assert damage is not None
+    x, y, w, h = damage
+    assert 0 <= x < 300 and 0 <= y < 200
+    assert w > 0 and h > 0
+    assert any(image)
+    ctx.destroy()

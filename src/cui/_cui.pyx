@@ -16,6 +16,7 @@ from libc.string cimport memcpy, memset, strlen
 
 from cpython.buffer cimport PyBUF_SIMPLE, PyBUF_WRITABLE, Py_buffer, PyBuffer_Release, PyObject_GetBuffer
 from cpython.bytes cimport PyBytes_AsString, PyBytes_AsStringAndSize, PyBytes_FromStringAndSize
+from cpython.mem cimport PyMem_Free, PyMem_Malloc
 from cpython.ref cimport PyObject, Py_INCREF, Py_XDECREF
 from cpython.unicode cimport PyUnicode_AsUTF8AndSize
 
@@ -34,6 +35,7 @@ from ._types import (
     Size,
     TextResult,
     Vec2,
+    WindowPlacement,
 )
 from .cui_decl cimport *
 
@@ -332,6 +334,8 @@ cdef const cui_chart_annotation *_annotation_array(Context ctx, object values, i
             arr[i].label = ctx._s(item.label)
         if item.detail is not None:
             arr[i].detail = ctx._s(item.detail)
+        if item.color is not None:
+            arr[i].color = _color(item.color)
     count[0] = <int>n
     ctx._keep.append(block)
     return arr
@@ -376,6 +380,12 @@ cdef void _fill_chart_opts(Context ctx, cui_chart_opts *o, dict opts) except *:
             o.annotation_count = n_notes
         elif key == "annotation_count":
             o.annotation_count = <int>value
+        elif key == "dither":
+            o.dither = <uint8_t>bool(value)
+        elif key == "x_min":
+            o.x_min = <double>value
+        elif key == "x_max":
+            o.x_max = <double>value
         else:
             raise TypeError("unknown chart option %r" % (key,))
 
@@ -454,6 +464,17 @@ cdef class SoftwareRenderer:
     def set_threads(self, int threads):
         """Worker threads used by render(); 1 is single threaded."""
         cui_sw_set_threads(self._sw, threads)
+
+    def set_incremental(self, bint on):
+        """Keep the previous frame's pixels and repaint only damaged rows."""
+        cui_sw_set_incremental(self._sw, on)
+
+    def last_damage(self):
+        """The rectangle last overwritten by an incremental render, or ``None``."""
+        cdef int x = 0, y = 0, w = 0, h = 0
+        if not cui_sw_last_damage(self._sw, &x, &y, &w, &h):
+            return None
+        return (x, y, w, h)
 
     def render(self, DrawData draw_data, str fmt="rgba"):
         """Rasterize draw data into a ``bytes`` object of RGBA/BGRA pixels."""
@@ -545,6 +566,11 @@ cdef class DrawData:
         """Opaque handle of the font atlas texture the frame samples."""
         return 0 if self._ptr == NULL else <uintptr_t>self._ptr.font_atlas
 
+    @property
+    def scroll_blit_count(self):
+        """How many scrolled areas moved by whole pixels this frame (a renderer hint)."""
+        return 0 if self._ptr == NULL else self._ptr.scroll_blit_count
+
     def clear_color(self):
         cdef cui_color c = self._ptr.clear_color
         return Color(c.r, c.g, c.b, c.a)
@@ -610,7 +636,8 @@ cdef class Context:
     # -- creation ----------------------------------------------------------
 
     @classmethod
-    def create(cls, renderer=None, theme=0, accent=0, no_default_fonts=False, direction=0):
+    def create(cls, renderer=None, theme=0, accent=0, no_default_fonts=False, direction=0,
+               load_system_cjk=False):
         """Create a context. ``renderer`` is a :class:`SoftwareRenderer`."""
         cdef Context self = cls.__new__(cls)
         cdef cui_ctx_desc desc
@@ -628,6 +655,7 @@ cdef class Context:
         desc.accent = <int>accent
         desc.no_default_fonts = bool(no_default_fonts)
         desc.direction = <int>direction
+        desc.load_system_cjk = bool(load_system_cjk)
         self._ui = cui_create(&desc)
         if self._ui == NULL:
             raise RuntimeError("cui_create() returned NULL")
@@ -669,6 +697,17 @@ cdef class Context:
         self._split_buffers.clear()
         self._split_stack = []
         self._renderer = None
+
+    def set_renderer(self, renderer):
+        """Attach a :class:`SoftwareRenderer` to this context."""
+        cdef SoftwareRenderer sw
+        cdef cui_renderer_iface iface
+        if not isinstance(renderer, SoftwareRenderer):
+            raise TypeError("renderer must be a SoftwareRenderer")
+        sw = renderer
+        iface = sw._iface()
+        cui_set_renderer(self._ctx(), &iface)
+        self._renderer = renderer
 
     cdef cui_ctx *_ctx(self) except NULL:
         if self._ui == NULL:
@@ -768,14 +807,17 @@ cdef class Context:
 
     # -- custom paint ------------------------------------------------------
 
-    def canvas(self, id, width, height, paint):
+    def canvas(self, id, width, height, paint, bint focusable=False, bint component_input=False):
         """A box of ``width`` x ``height`` painted by ``paint(rect)``.
 
         The callback runs while CUI paints the frame, after layout, so it must
         draw through this same context.  Its exception is re-raised after the
-        frame instead of crossing the C stack.
+        frame instead of crossing the C stack.  With ``focusable`` the canvas
+        takes keyboard focus; ``component_input`` routes keys and committed
+        text to it (read them with ``key_pressed`` and friends).
         """
         cdef cui_canvas_result res
+        cdef cui_canvas_opts opts
         cdef pycui_canvas_state state
         cdef object wrapper
 
@@ -792,8 +834,11 @@ cdef class Context:
         wrapper = call
         self._keep.append(wrapper)
         state.callable = <PyObject *>wrapper
-        res = cui_canvas(self._ctx(), self._s(id), _size(width), _size(height),
-                         <cui_paint_fn>pycui_canvas_trampoline, &state, sizeof(state))
+        memset(&opts, 0, sizeof(opts))
+        opts.focusable = focusable
+        opts.component_input = component_input
+        res = cui_canvas_ex(self._ctx(), self._s(id), _size(width), _size(height),
+                            <cui_paint_fn>pycui_canvas_trampoline, &state, sizeof(state), &opts)
         return CanvasResult(
             Rect(res.rect.x, res.rect.y, res.rect.w, res.rect.h),
             bool(res.hovered),
@@ -1065,6 +1110,9 @@ cdef class Context:
             count[0] = 0
             return NULL
         items = [v if isinstance(v, str) else str(v) for v in values]
+        for i in range(len(items)):
+            if "\x00" in items[i]:
+                raise ValueError("CUI strings cannot contain NUL bytes")
         n = len(items)
         block = PyBytes_FromStringAndSize(NULL, <Py_ssize_t>sizeof(char *) * (n if n > 0 else 1))
         raw = PyBytes_AsString(block)
@@ -1089,6 +1137,8 @@ cdef class Context:
             buf = bytearray(256)
             self._text_buffers[key] = buf
         encoded = (text or "").encode("utf-8")
+        if b"\x00" in encoded:
+            raise ValueError("CUI strings cannot contain NUL bytes")
         n = len(encoded)
         if len(buf) < n + 1:
             buf = bytearray(n + 64)
@@ -1120,6 +1170,9 @@ cdef class Context:
         if values is None:
             return NULL
         items = [v if isinstance(v, str) else str(v) for v in values]
+        for i in range(len(items)):
+            if "\x00" in items[i]:
+                raise ValueError("CUI strings cannot contain NUL bytes")
         n = len(items)
         block = PyBytes_FromStringAndSize(NULL, <Py_ssize_t>sizeof(char *) * (n + 1))
         arr = <const char **>PyBytes_AsString(block)
@@ -1328,6 +1381,14 @@ cdef class Context:
                 box.border = <float>value
             elif key == "radius":
                 box.radius = <float>value
+            elif key == "radius_tl":
+                box.radius_tl = <float>value
+            elif key == "radius_tr":
+                box.radius_tr = <float>value
+            elif key == "radius_br":
+                box.radius_br = <float>value
+            elif key == "radius_bl":
+                box.radius_bl = <float>value
             elif key == "elevation":
                 box.elevation = <int>value
             elif key == "scroll_x":
@@ -1401,13 +1462,25 @@ cdef class App:
     cdef Context _context
     cdef object _desc_keep
     cdef bint _owns
+    cdef pycui_run_state *_live
+    cdef object _live_keep
 
     def __cinit__(self):
         self._app = NULL
         self._owns = False
         self._context = None
+        self._live = NULL
+        self._live_keep = None
+
+    cdef void _release_live(self):
+        if self._live != NULL:
+            pycui_run_state_release(self._live)
+            PyMem_Free(self._live)
+            self._live = NULL
+        self._live_keep = None
 
     def __dealloc__(self):
+        self._release_live()
         if self._owns and self._app != NULL:
             cui_app_destroy(self._app)
         self._app = NULL
@@ -1440,11 +1513,34 @@ cdef class App:
             return False
         return bool(cui_app_is_software(self._app))
 
-    cdef void _fill_desc(self, cui_app_desc *d, dict desc) except *:
+    cdef void _fill_desc(self, cui_app_desc *d, dict desc, cui_window_placement *placement) except *:
         cdef object title
+        cdef object app_id
+        cdef object place
         title = desc.pop("title", "CUI")
-        self._desc_keep = title
+        if not isinstance(title, str):
+            title = str(title)
+        if "\x00" in title:
+            raise ValueError("CUI strings cannot contain NUL bytes")
+        self._desc_keep = [title]
         d.title = <const char *>PyUnicode_AsUTF8AndSize(title, NULL)
+        app_id = desc.pop("app_id", None)
+        if app_id is not None:
+            if not isinstance(app_id, str):
+                app_id = str(app_id)
+            if "\x00" in app_id:
+                raise ValueError("CUI strings cannot contain NUL bytes")
+            self._desc_keep.append(app_id)
+            d.app_id = <const char *>PyUnicode_AsUTF8AndSize(app_id, NULL)
+        place = desc.pop("placement", None)
+        if place is not None:
+            placement.x = <int>_desc_field(place, "x", 0)
+            placement.y = <int>_desc_field(place, "y", 0)
+            placement.width = <int>_desc_field(place, "width", 0)
+            placement.height = <int>_desc_field(place, "height", 0)
+            placement.state = <int>_desc_field(place, "state", 0)
+            placement.has_position = <uint8_t>bool(_desc_field(place, "has_position", False))
+            d.placement = placement
         d.width = <int>desc.pop("width", 1080)
         d.height = <int>desc.pop("height", 720)
         d.min_width = <int>desc.pop("min_width", 360)
@@ -1457,14 +1553,31 @@ cdef class App:
         d.theme = <int>desc.pop("theme", 0)
         d.accent = <int>desc.pop("accent", 0)
         d.follow_system_theme = bool(desc.pop("follow_system_theme", False))
+        d.custom_title_bar = bool(desc.pop("custom_title_bar", False))
+        d.load_system_cjk = bool(desc.pop("load_system_cjk", False))
+        d.fullscreen = bool(desc.pop("fullscreen", False))
         if desc:
             raise TypeError("unknown app option(s): %s" % ", ".join(sorted(desc)))
 
     def create(self, **desc):
         cdef cui_app_desc d
+        cdef cui_window_placement placement
+        cdef dict options = dict(desc)
+        cdef bint with_backdrop = "backdrop" in options or "backdrop_opacity" in options
+        cdef int backdrop = <int>options.pop("backdrop", CUI_BACKDROP_NONE)
+        cdef uint8_t opacity = <uint8_t>options.pop("backdrop_opacity", 0)
+        if self._app != NULL and self._owns:
+            self._release_live()
+            cui_app_destroy(self._app)
+            self._app = NULL
+            self._owns = False
         memset(&d, 0, sizeof(d))
-        self._fill_desc(&d, dict(desc))
-        self._app = cui_app_create(&d)
+        memset(&placement, 0, sizeof(placement))
+        self._fill_desc(&d, options, &placement)
+        if with_backdrop:
+            self._app = cui_app_create_with_backdrop(&d, backdrop, opacity)
+        else:
+            self._app = cui_app_create(&d)
         if self._app == NULL:
             raise RuntimeError("cui_app_create() failed (no window available?)")
         self._owns = True
@@ -1474,6 +1587,7 @@ cdef class App:
         """Present, wait for input, start the next frame. False when closed."""
         cdef bint ok
         cdef Context ctx
+        cdef object info
         if self._app == NULL:
             raise RuntimeError("App has not been created")
         ok = cui_app_frame(self._app)
@@ -1484,6 +1598,11 @@ cdef class App:
             ctx._adopt(cui_app_ui(self._app))
         if self._context is not None:
             self._context._keep = []
+        if self._live != NULL:
+            info = pycui_run_state_take_raise_info(self._live)
+            if info is not None:
+                raise info[0].with_traceback(info[1])
+        _raise_paint_error()
         return bool(ok)
 
     def run(self, frame, **desc):
@@ -1496,16 +1615,22 @@ cdef class App:
         loop, unwinds cleanly and is re-raised here.
         """
         cdef cui_app_desc d
+        cdef cui_window_placement placement
         cdef pycui_run_state st
         cdef Context ctx
         cdef int rc
+        cdef dict options = dict(desc)
+        cdef bint with_backdrop = "backdrop" in options or "backdrop_opacity" in options
+        cdef int backdrop = <int>options.pop("backdrop", CUI_BACKDROP_NONE)
+        cdef uint8_t opacity = <uint8_t>options.pop("backdrop_opacity", 0)
         cdef object info = None
         cdef object invoke
         cdef object ui
 
         memset(&d, 0, sizeof(d))
+        memset(&placement, 0, sizeof(placement))
         memset(&st, 0, sizeof(st))
-        self._fill_desc(&d, dict(desc))
+        self._fill_desc(&d, options, &placement)
         ctx = Context.__new__(Context)
         # The C trampoline binds the frame's cui_ctx onto ``ctx`` and calls the
         # frame callable with it; the callable gets the UI facade instead.
@@ -1518,8 +1643,13 @@ cdef class App:
         Py_INCREF(ctx)
         st.ui = <PyObject *>ctx
         try:
-            with nogil:
-                rc = cui_app_run(&d, pycui_frame_trampoline, &st)
+            if with_backdrop:
+                with nogil:
+                    rc = cui_app_run_with_backdrop(&d, backdrop, opacity,
+                                                   pycui_frame_trampoline, &st)
+            else:
+                with nogil:
+                    rc = cui_app_run(&d, pycui_frame_trampoline, &st)
             info = pycui_run_state_take_raise_info(&st)
         finally:
             pycui_run_state_release(&st)
@@ -1552,18 +1682,174 @@ cdef class App:
         cdef cui_vec2 v = cui_app_size(self._app)
         return (v.x, v.y)
 
+    # -- window state, appearance and platform handles (CUI 1.5/1.6) ------
+
+    @property
+    def window_state(self):
+        """Normal, maximized, minimized or fullscreen (a ``cui.WindowState`` value)."""
+        return int(cui_app_window_state(self._app))
+
+    def maximize(self):
+        cui_app_maximize(self._app)
+
+    def minimize(self):
+        cui_app_minimize(self._app)
+
+    def fullscreen(self):
+        cui_app_fullscreen(self._app)
+
+    def restore(self):
+        cui_app_restore(self._app)
+
+    def set_position(self, int x, int y):
+        cui_app_set_position(self._app, x, y)
+
+    def placement(self):
+        """The normal size and place to save, or ``None`` without an app.
+
+        Pass the result back as ``placement=`` to :meth:`create` or :meth:`run`
+        to reopen the window where it was.
+        """
+        cdef cui_window_placement out
+        memset(&out, 0, sizeof(out))
+        if not cui_app_placement(self._app, &out):
+            return None
+        return WindowPlacement(out.x, out.y, out.width, out.height, out.state,
+                               bool(out.has_position))
+
+    @property
+    def custom_title_bar(self):
+        return bool(cui_app_custom_title_bar(self._app))
+
+    def set_custom_title_bar(self, bint custom):
+        """Switch between the system title bar and one drawn with ``title_bar``."""
+        return bool(cui_app_set_custom_title_bar(self._app, custom))
+
+    @property
+    def backdrop(self):
+        """The window backdrop in use after any platform fallback (a ``cui.WindowBackdrop`` value)."""
+        return int(cui_app_backdrop(self._app))
+
+    def set_backdrop(self, int backdrop, object opacity=None):
+        """Ask for a window backdrop; returns true when it is already in use or applied."""
+        cdef bint ok
+        if opacity is not None:
+            cui_app_set_backdrop_opacity(self._app, <uint8_t>opacity)
+        ok = cui_app_set_backdrop(self._app, backdrop)
+        return bool(ok)
+
+    @property
+    def backdrop_opacity(self):
+        return int(cui_app_backdrop_opacity(self._app))
+
+    @backdrop_opacity.setter
+    def backdrop_opacity(self, int value):
+        cui_app_set_backdrop_opacity(self._app, <uint8_t>value)
+
+    @property
+    def close_requested(self):
+        """True once after a close request while interception is on."""
+        return bool(cui_app_close_requested(self._app))
+
+    def set_intercept_close(self, bint intercept):
+        """Ask before closing: close requests then show up in ``close_requested``."""
+        cui_app_set_intercept_close(self._app, intercept)
+
+    def follow_system_theme(self, bint follow=True):
+        cui_app_follow_system_theme(self._app, follow)
+
+    def set_sw_threads(self, int threads):
+        """Worker threads the software renderer uses (1 draws on the window thread)."""
+        cui_app_set_sw_threads(self._app, threads)
+
+    @property
+    def native_window(self):
+        """HWND / NSWindow* / X11 Window / Wayland surface / SDL or GLFW window, as an int."""
+        return <uintptr_t>cui_app_native_window(self._app)
+
+    @property
+    def native_display(self):
+        """The X11 Display* or Wayland wl_display* as an int (0 where there is none)."""
+        return <uintptr_t>cui_app_native_display(self._app)
+
+    def wake(self):
+        """Wake a sleeping loop from another thread after publishing a result."""
+        cui_app_wake(self._app)
+
+    def set_live_frame(self, frame):
+        """Set (or clear with ``None``) the frame callable for smooth live resizing.
+
+        This is for the loop form, ``create()`` + ``while app.frame():``.  CUI
+        calls ``frame(ui)`` while the system holds the loop resizing the window;
+        an exception raised there stops the loop and is re-raised by the next
+        :meth:`frame`.
+        """
+        cdef pycui_run_state *st
+        cdef Context ctx
+        cdef object ui, invoke
+        self._release_live()
+        if frame is None:
+            cui_app_set_live_frame(self._app, NULL, NULL)
+            return
+        if not callable(frame):
+            raise TypeError("set_live_frame() needs a callable or None")
+        ctx = self.context
+        from .ui import UI
+        ui = UI(ctx)
+        invoke = lambda _context: frame(ui)
+        st = <pycui_run_state *>PyMem_Malloc(sizeof(pycui_run_state))
+        if st == NULL:
+            raise MemoryError("out of memory")
+        memset(st, 0, sizeof(pycui_run_state))
+        st.callable = <PyObject *>invoke
+        Py_INCREF(invoke)
+        st.ui = <PyObject *>ctx
+        Py_INCREF(ctx)
+        self._live = st
+        self._live_keep = (invoke, ui)
+        cui_app_set_live_frame(self._app, pycui_frame_trampoline, st)
+
     def close(self):
+        self._release_live()
         if self._owns and self._app != NULL:
             cui_app_destroy(self._app)
         self._app = NULL
         self._owns = False
+
+    def screenshot(self, object buffer, int width, int height):
+        """Render the window's current frame into a writable RGBA buffer."""
+        cdef Py_buffer view
+        if PyObject_GetBuffer(buffer, &view, PyBUF_WRITABLE | PyBUF_SIMPLE) != 0:
+            raise BufferError("screenshot() needs a writable buffer")
+        try:
+            if width <= 0 or height <= 0:
+                raise ValueError("width and height must be positive")
+            if view.len < <Py_ssize_t>width * height * 4:
+                raise ValueError("buffer is smaller than %d x %d x 4 bytes" % (width, height))
+            return bool(cui_app_screenshot(self._app, view.buf, width, height))
+        finally:
+            PyBuffer_Release(&view)
 
 
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
 
+def open_url(str url):
+    """Open a URL or file with the system's default handler; returns success."""
+    cdef bytes encoded = url.encode("utf-8")
+    if b"\x00" in encoded:
+        raise ValueError("CUI strings cannot contain NUL bytes")
+    return bool(cui_app_open_url(<const char *>encoded))
+
+
+def _desc_field(place, str name, object default=0):
+    """One field of a WindowPlacement or a plain dict of the same shape."""
+    if isinstance(place, dict):
+        return place.get(name, default)
+    return getattr(place, name, default)
+
+
 cdef _current_thread():
     import threading
     return threading.get_ident()
-

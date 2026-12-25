@@ -154,7 +154,13 @@ class Key(IntEnum):
     KEY_F10 = 65
     KEY_F11 = 66
     KEY_F12 = 67
-    KEY_COUNT = 68
+    KEY_LEFT_BRACKET = 68
+    KEY_RIGHT_BRACKET = 69
+    KEY_SEMICOLON = 70
+    KEY_APOSTROPHE = 71
+    KEY_BACKSLASH = 72
+    KEY_GRAVE = 73
+    KEY_COUNT = 74
 
 class Mod(IntFlag):
 
@@ -173,6 +179,34 @@ class Cursor(IntEnum):
     MOVE = 5
     NOT_ALLOWED = 6
     COUNT = 7
+
+class InputEventKind(IntEnum):
+    """Optional application-owned input capture, before legacy aggregation. Runs synchronously on the UI thread. Event and text storage are borrowed only during the callback. true consumes the event; false preserves the existing widget behavior. No UI construction or input injection is allowed inside the callback. Copy retained text. Unregister before freeing user. To replay captured input, unregister, call the existing cui_input_* entry points, then register again. Legacy replay retains existing text-size limits. The caller owns queue limits and error policy. Key events preserve each call, including repeated down and modifier-only CUI_KEY_NONE events. Text events hold no ASCII control characters: Enter, Tab, Backspace, Escape and Delete arrive as keys only. Touch events (cui_input_touch and cui_input_touch_move) also pass through this interface as CUI_INPUT_TOUCH and CUI_INPUT_TOUCH_MOVE. File drops are not intercepted by this interface."""
+
+    MOUSE_MOVE = 0
+    MOUSE_BUTTON = 1
+    MOUSE_LEAVE = 2
+    SCROLL = 3
+    KEY = 4
+    TEXT = 5
+    FOCUS = 6
+    TOUCH = 7
+    TOUCH_MOVE = 8
+
+class WindowButton(IntEnum):
+    """The window buttons of cui_title_bar, as cui_platform_iface.window_button receives them."""
+
+    MINIMIZE = 0
+    MAXIMIZE = 1
+    RESTORE = 2
+    CLOSE = 3
+
+class TitleBarHit(IntEnum):
+    """For a platform layer whose window_frame hook returns true: what the last frame's cui_title_bar has at x, y (window points). CUI_TITLE_BAR_CAPTION moves the window: the bar's empty space and its title. CUI_TITLE_BAR_MAXIMIZE is the maximize button, where Windows 11 offers its snap layouts. CUI_TITLE_BAR_NONE is everything else: the controls, a popup or a dialog over the bar, any point while a control is being dragged, and every point of a frame without a title bar."""
+
+    NONE = 0
+    CAPTION = 1
+    MAXIMIZE = 2
 
 BODY = 0
 MEDIUM = 1
@@ -290,6 +324,25 @@ class Tone(IntEnum):
     ROSE = 7
     ACCENT = 8
 
+class SpinnerStyle(IntEnum):
+    """Spinner: says that something is happening, for as long as you call it. `size` is its height in points (20 when 0). The default style is a ring with a sweeping arc that holds still with reduced motion. The other styles are drawn in dots on an 8x8 ordered dither, one point a dot below 32 points tall and two from there, and each fits a kind of wait: cui_spinner(ui, 20);                                        the ring cui_spinner(ui, 14, .style = CUI_SPINNER_COMET);            inline, in a button or a chip cui_spinner(ui, 56, .style = CUI_SPINNER_RADAR);            searching a network cui_spinner(ui, 32, .style = CUI_SPINNER_UPLOAD, .color = CUI_COLOR_ACCENT); A dither spinner asks for a frame only when its dots move (12 to 30 times a second by style) and only while it is on screen; reduced motion holds each style on a still frame."""
+
+    ARC = 0
+    COMET = 1
+    DOT_MATRIX = 2
+    FILL_DRAIN = 3
+    RADAR = 4
+    RIPPLE = 5
+    UPLOAD = 6
+    DOWNLOAD = 7
+    TRANSFER = 8
+    ORBIT = 9
+    BOUNCE = 10
+    SCAN = 11
+    PULSE = 12
+    SPIRAL = 13
+    PLASMA = 14
+
 class AnnotationKind(IntEnum):
     """A line, a threshold or a point drawn over a chart, with a two-line label: the label in the foreground color and a muted detail under it. Line and bar charts take them in cui_chart_opts, the dot chart in cui_dot_chart_opts. Labels that would overlap move to the other side of their line, then down."""
 
@@ -309,6 +362,10 @@ HAS_CHILDREN = 1
 OPEN = 2
 SELECTED = 4
 LOADING = 8
+
+BEFORE = 0
+INSIDE = 1
+AFTER = 2
 
 class DiffMode(IntEnum):
     """Diff viewer: compares two versions of a text line by line, side by side or inline, with changed words marked inside changed lines. The texts are yours (UTF-8, read during the call); the view keeps a copy and diffs again only when one of them changes, so it is cheap to call every frame. static cui_diff_mode mode = CUI_DIFF_SPLIT; static int change = 0;                       (the selected change, -1 none) cui_diff_result r = cui_diff_view(ui, "diff", before, after, .mode = mode, .current = &change, .language = "c", .old_title = "parser.c (main)", .new_title = "parser.c"); if (cui_icon_button(ui, CUI_ICON_ARROW_DOWN, .tooltip = "Next change", .shortcut = "N")) change = CUI_MIN(change + 1, r.changes - 1);   (or any index: the view scrolls to it) cui_textf(ui, "+%d -%d", r.added, r.removed); The line diff is Myers' algorithm (the shortest edit script, in linear memory). Very different large texts are capped: past about 16 million search steps the remaining parts are shown as replaced, still a correct diff but not the shortest (r.approximate). Insertions and deletions slide to end on a blank line where they can, the way an added function reads best. Paired changed lines get word marks when they have enough in common. Split shows the old text on the left and the new on the right, rows aligned with a blank filler opposite added or removed lines; narrower than split_min_width (560 points) it shows inline instead (r.mode says which). Each side has its line numbers and a + or - sign. Unchanged stretches keep .context lines (3) beside each change; longer ones fold into a "42 unchanged lines" row that opens on a click. Lines longer than the view scroll sideways, both sides together; the first 1024 bytes of a line are drawn. With the view focused: N or Alt+Down goes to the next change, P or Alt+Up to the previous one, arrows and Page Up/Down scroll, E opens every fold and Shift+E folds them again, Esc clears the selected change. A click on a change selects it. Only the rows in sight are built."""
@@ -330,6 +387,13 @@ EOL = 1
 LIKE = 1
 REPLY = 2
 
+class GaugeStyle(IntEnum):
+
+    AUTO = 0
+    ARC = 1
+    SEGMENTS = 2
+    RING = 3
+
 class LoaderStyle(IntEnum):
 
     DOTS = 0
@@ -342,6 +406,7 @@ TOGGLE = 1
 PREV = 2
 NEXT = 4
 SEEK = 8
+SPEED = 16
 
 class TaskStatus(IntEnum):
     """Tool call: a compact row with the tool, a detail and its status; opens to show the input and the output (shown as JSON when they parse)."""
@@ -363,14 +428,60 @@ STOP = 2
 ATTACH = 4
 REMOVE = 8
 MODEL = 16
+RECORD = 32
+CANCEL = 64
+VOICE = 128
 
 class VoiceState(IntEnum):
-    """Voice orb: a living shape for voice modes. level is the input or output loudness (0..1). Returns true when clicked."""
+    """What a voice conversation is doing, for the voice session's label (and the voice orb, which shows the first four)."""
 
     IDLE = 0
     LISTENING = 1
     THINKING = 2
     SPEAKING = 3
+    MUTED = 4
+
+class VoiceOwner(IntEnum):
+
+    YOU = 0
+    REPLY = 1
+
+MUTE = 1
+END = 2
+
+class GanttState(IntEnum):
+    """Gantt chart: a task list beside a timeline of bars. Drag a bar to move it, its ends to resize it. Bars are colored by state (done, active, planned) with their progress inside, dependencies are soft curves with small arrowheads, and today is an accent line. Returns the index of a clicked task, or -1."""
+
+    AUTO = 0
+    DONE = 1
+    ACTIVE = 2
+    PLANNED = 3
+
+class BoardPath(IntEnum):
+    """Board: boxes placed freely on a canvas that pans and zooms, joined by lines, for mind maps, concept maps and whiteboards. You own the items (an id and a rectangle in canvas points each) and the links; the board moves and resizes the rectangles you pass and reports what the user did. Read what it reports right after cui_board_begin, so an item you remove is not built in that frame: static cui_node_view view; if (cui_board_begin(ui, "map", &view, .height = CUI_PX(480))) { int id; while (cui_board_item_deleted(ui, &id)) remove_item(id); while (cui_board_link_removed(ui, &id)) remove_link(id); for (each item it) cui_board_item(ui, it->id, &it->rect, .tone = it->tone) { cui_inline_edit(ui, "##title", it->title, sizeof it->title); } for (each link l) cui_board_link(ui, l->id, l->from, l->to); cui_board_end(ui); } Any component goes inside an item, except another board (boards do not nest: cui_board_begin returns false inside one): it is laid out at 100% and scaled with the view, and stays interactive at any zoom. Strings and other data it shows must live until the end of the frame, as for every component. Mouse: the wheel zooms around the pointer; dragging the empty canvas pans it (Shift or Ctrl, Command on macOS, and drag draws a marquee; with .drag_selects the other way round), as do the middle button and Space and drag. Drag an item to move it with the rest of the selection, its edges and corners to resize it. Click an item or a line to select it, Shift or Ctrl (Command) to add. A hovered item shows a handle on each side: drag one onto another item to join them (cui_board_link_created), or onto the empty canvas to ask for a new item there (cui_board_link_dropped). Double-click an item or the empty canvas for cui_board_activated. Keyboard: Tab moves between items, arrows move the selection (Shift for a point), Alt and an arrow go along a line to the item joined that way, Delete removes the selection, Ctrl+A (Command+A) selects all, Esc clears, F fits, + - and 0 zoom, Shift+F10 opens the context menu. The view is the node editor's: cui_canvas_controls and cui_live_cursors work with it."""
+
+    CURVE = 0
+    STRAIGHT = 1
+    ELBOW = 2
+
+class BoardDash(IntEnum):
+
+    SOLID = 0
+    DASHED = 1
+    DOTTED = 2
+
+class BoardCap(IntEnum):
+
+    NONE = 0
+    ARROW = 1
+    DOT = 2
+
+class ToolbarStyle(IntEnum):
+    """Toolbar: a row of compact icon buttons, toggles, separators and small text buttons. Icon only buttons show their tooltip as their name. Items that do not fit collapse, from the end, into a "more" menu; an item chosen there returns true on the next frame. Tab moves through the items. The grouped style puts groups of items on raised wells inside one muted pill, with an optional inset radio set and a filled primary action at the end; the floating style is one bordered pill for bars that sit over content (a format bar, the actions under an image). Both are as wide as their items and measure the room their parent gives them for the overflow. cui_toolbar(ui, "edit", .style = CUI_TOOLBAR_GROUPED) { cui_toolbar_group(ui) { cui_toolbar_button(ui, CUI_ICON_UNDO_2, .tooltip = "Undo"); ... } cui_toolbar_group(ui) { ...; cui_toolbar_radio(ui, "mode", icons, 3, &mode, .labels = names); } if (cui_toolbar_primary(ui, CUI_ICON_SPARKLES, .tooltip = "Generate")) generate(); }"""
+
+    PLAIN = 0
+    GROUPED = 1
+    FLOATING = 2
 
 class LogLevel(IntEnum):
     """Log console. The app owns the storage: give cui_log_init an array of line records and a byte buffer for the text. Appending never allocates; when either is full the oldest lines are dropped (a ring buffer). Lines longer than the text buffer are cut to fit. static cui_log_line lines[4096]; static char text[256 * 1024]; static cui_log_buffer log; cui_log_init(&log, lines, 4096, text, sizeof text); log.now = seconds_since_start();             // optional timestamp source cui_log_append(&log, CUI_LOG_WARN, "Shader %s took %d ms", name, ms); ... cui_log_view(ui, "log", &log, .height = 320, .timestamps = true); Each append is one line: a trailing newline is dropped and other control characters show as spaces. The view keeps its own filter, search, follow and selection state (a small index of the matching lines, at most one entry per line slot, freed with the context)."""
@@ -390,8 +501,30 @@ class CurveMode(IntEnum):
     LINEAR = 2
     STEP = 3
 
+class TagStatus(IntEnum):
+    """Status tag: an icon, a label and a fill tinted by the state, for a table cell, a card header or a group of tags. "In progress" turns its dashed ring slowly (it holds still with reduced motion). A NULL label shows the state's English name. cui_status_tag(ui, "Failed", CUI_TAG_FAILED); if (cui_status_tag(ui, name, CUI_TAG_CUSTOM, .icon = CUI_ICON_TAG, .tone = CUI_TONE_TEAL, .removable = true)) remove(name);"""
+
+    PENDING = 0
+    IN_PROGRESS = 1
+    SUBMITTED = 2
+    IN_REVIEW = 3
+    SUCCESS = 4
+    FAILED = 5
+    EXPIRED = 6
+    CUSTOM = 7
+
+CHANGED = 1
+ACTION = 2
+
+class GradientTrack(IntEnum):
+    """Gradient slider: a slider whose track is the value itself (a hue wheel, a white balance temperature, an opacity over a checkerboard, or your own stops), with a thumb filled with the color under it. An optional tool button after the track (an eyedropper) reports clicks. Keys as for the slider. Returns CUI_WELL_* flags. cui_gradient_slider(ui, "Hue", &hue, 0, 360, .swatch = true); cui_gradient_slider(ui, "Opacity", &alpha, 0, 1, .track = CUI_GRADIENT_OPACITY, .color = brush);"""
+
+    HUE = 0
+    TEMPERATURE = 1
+    OPACITY = 2
+
 class TimelineRuler(IntEnum):
-    """Timeline editor (dope sheet): a track list on the left, a time ruler on top and a row per track with its keys (and clips, for video and audio tracks). You own the tracks, their keys and clips, the playhead time and the selection; the editor edits them in place and reports what it did: static cui_curve_key rot[32] = { { 0, 0 }, { 1, 30 }, { 2, 0 } }; static bool rot_sel[32];                   (parallel to the keys) static cui_timeline_track tracks[] = { { "Hero", CUI_ICON_USER, 0 }, { "Rotation", NULL, 1, .keys = rot, .key_count = 3, .key_capacity = 32, .key_selected = rot_sel }, }; static float t; cui_timeline_editor_result r = cui_timeline_editor(ui, "anim", tracks, 2, &t, .end = 4, .fps = 24); if (r.play_toggled) playing = !playing;    (you advance t while playing) float angle = cui_curve_eval(rot, tracks[1].key_count, t); Keys are curve keys (x is the time in seconds, y the value), so a track's array goes straight into cui_curve_editor and cui_curve_eval; the mode sets the mark: a diamond for SMOOTH and FREE, a circle for LINEAR, a square for STEP. Keys stay sorted by time and inside start..end. A track whose next tracks are deeper is a group: a chevron collapses it and its row shows its tracks' keys as small marks. Only the rows in view are visited and only the keys in view are searched (binary searches), so thousands of tracks stay fast. Mouse: click the ruler or drag in it to scrub (snapped to frames); click a key to select it, Shift+click adds, Ctrl+click toggles; drag in empty space for a box selection (Shift or Ctrl adds to the selection); drag selected keys to move them, by whole frames (hold Shift to move freely); double-click a row to add a key there (on the curve, so the motion is kept); drag a clip to move it, its ends to trim it; click a track name to select its keys. The wheel zooms time around the pointer, Shift+wheel or a sideways scroll pans, the wheel over the track list scrolls the rows, and a middle-button drag pans both ways. Hovering a key shows its time and value. Keys when focused: Left/Right step the playhead a frame (Shift: 10), Alt+Left/Right move the selected keys a frame (Shift: 10), Up/Down jump to the previous/next key, Home/End to the start/end, Space reports a play request, Delete or Backspace removes the selected keys and clips, Ctrl+A selects every key on the visible tracks, Esc clears the selection, F fits the whole sequence (animated, snaps with reduced motion), + and - zoom around the playhead. The view follows the playhead when it leaves the view."""
+    """Timeline editor (dope sheet): a track list on the left, a time ruler on top and a row per track with its keys (and clips, for video and audio tracks). You own the tracks, their keys and clips, the playhead time and the selection; the editor edits them in place and reports what it did: static cui_curve_key rot[32] = { { 0, 0 }, { 1, 30 }, { 2, 0 } }; static bool rot_sel[32];                   (parallel to the keys) static cui_timeline_track tracks[] = { { "Hero", CUI_ICON_USER, 0 }, { "Rotation", NULL, 1, .keys = rot, .key_count = 3, .key_capacity = 32, .key_selected = rot_sel }, }; static float t; cui_timeline_editor_result r = cui_timeline_editor(ui, "anim", tracks, 2, &t, .end = 4, .fps = 24); if (r.play_toggled) playing = !playing;    (you advance t while playing) float angle = cui_curve_eval(rot, tracks[1].key_count, t); Keys are curve keys (x is the time in seconds, y the value), so a track's array goes straight into cui_curve_editor and cui_curve_eval; the mode sets the mark: a diamond for SMOOTH and FREE, a circle for LINEAR, a square for STEP. Keys stay sorted by time and inside start..end. A track whose next tracks are deeper is a group: a chevron collapses it and its row shows its tracks' keys as small marks. Only the rows in view are visited and only the keys in view are searched (binary searches), so thousands of tracks stay fast. Mouse: click the ruler or drag in it to scrub (snapped to frames); click a key to select it, Shift+click adds, Ctrl+click toggles; drag in empty space for a box selection (Shift or Ctrl adds to the selection); drag selected keys to move them, by whole frames (hold Shift to move freely); double-click a row to add a key there (on the curve, so the motion is kept); drag a clip to move it, its ends to trim it; click a track name to select its keys. Wheel scrolls the track list or overflowing rows. On the time ruler or when all rows fit in the plot, it zooms at the pointer. Ctrl/Cmd+vertical wheel zooms anywhere, Shift+wheel or sideways scroll pans time, and a middle-button drag pans both ways. Hovering a key shows its time and value. Keys when focused: Left/Right step the playhead a frame (Shift: 10), Alt+Left/Right move the selected keys a frame (Shift: 10), Up/Down jump to the previous/next key, Home/End to the start/end, Space reports a play request, Delete or Backspace removes the selected keys and clips, Ctrl+A selects every key on the visible tracks, Esc clears the selection, F fits the whole sequence (animated, snaps with reduced motion), + and - zoom around the playhead. The view follows the playhead when it leaves the view."""
 
     FRAMES = 0
     SECONDS = 1
@@ -423,6 +556,12 @@ class QueryType(IntEnum):
     CHOICE = 2
     BOOL = 3
 
+class GraphEdgeStyle(IntEnum):
+
+    SOLID = 0
+    DASHED = 1
+    DOTTED = 2
+
 ICASE = 1
 MULTILINE = 2
 DOTALL = 4
@@ -444,11 +583,39 @@ class AxisUnits(IntEnum):
     NUMBER = 0
     HOURS = 1
 
+class FormatAlign(IntEnum):
+    """Format bar: a floating bar that edits the format of a text selection. A color swatch opens a grid of colors; bold and underline toggle; link reports a click; the size readout follows the text style, chosen from a menu that shows each style at its own size; alignment and list open small flyouts (a corner mark says so); delete asks first, in a small tip with a Delete button. You pass one struct with the format and the bar edits it: static cui_text_format f = { .style = 0, .size = 44 }; int r = cui_format_bar(ui, "fmt", &f); if (r & CUI_FORMAT_CHANGED) apply(&f); if (r & CUI_FORMAT_DELETE) delete_selection(); It is a floating toolbar, so Tab moves through its items and what does not fit goes into the toolbar's "more" menu."""
+
+    LEFT = 0
+    CENTER = 1
+    RIGHT = 2
+    JUSTIFY = 3
+
+class FormatList(IntEnum):
+
+    NONE = 0
+    BULLETS = 1
+    NUMBERS = 2
+    CHECKS = 3
+
+CHANGED = 1
+LINK = 2
+DELETE = 4
+MORE = 8
+
+ZOOMED = 1
+FIT = 2
+TOGGLED = 4
+
+NONE = -1
+CLEARED = -2
+
 TEXT = 0
 RRECT = 1
 SHADOW = 2
 IMAGE = 3
 SOLID = 4
+DITHER = 5
 
 class SwFormat(IntEnum):
 
@@ -460,9 +627,29 @@ class RendererKind(IntEnum):
     AUTO = 0
     OPENGL = 1
     SOFTWARE = 2
+    GPU = 3
+
+class WindowState(IntEnum):
+    """How the window is shown."""
+
+    NORMAL = 0
+    MAXIMIZED = 1
+    MINIMIZED = 2
+    FULLSCREEN = 3
+
+class WindowBackdrop(IntEnum):
+    """The material behind the window. A backend maps these roles to its native material: a window, sidebar or popover material, a blur behind the window, or a translucent background. A backend that cannot provide one leaves the window opaque. The background is transparent where the material shows; the components stay opaque. On Win32, the software composition path keeps the native frame. On the layered fallback, translucency and always-on blur have no system title bar, border or shadow. Set custom_title_bar and draw cui_title_bar for a title bar there."""
+
+    NONE = 0
+    TRANSLUCENT = 1
+    BLUR = 2
+    BLUR_ALWAYS = 3
+    WINDOW = 4
+    SIDEBAR = 5
+    POPOVER = 6
 
 class FileDialogKind(IntEnum):
-    """Native file dialogs. Blocking; returns true and writes the chosen path (UTF-8) to out when the user confirms. On Linux this uses zenity or kdialog when installed. Pass NULL as app to use the current app (handy in cui_app_run callbacks)."""
+    """Native file dialogs. Blocking; returns true and writes the chosen path (UTF-8) to out when the user confirms. On Linux this uses zenity or kdialog when installed. Pass NULL as app to use the current app (handy in cui_app_run callbacks). On Windows the folder chooser also works when the calling thread already uses a multithreaded COM apartment."""
 
     OPEN = 0
     SAVE = 1

@@ -94,7 +94,7 @@ CORE_FUNCTIONS = {
     "cui_sw_set_threads", "cui_sw_set_incremental", "cui_sw_last_damage",
     # Wrapped by hand because their arguments are arrays of structs that contain
     # pointers, a paint callback, or in/out arrays.
-    "cui_canvas", "cui_line_chart_ex", "cui_bar_chart_ex", "cui_dot_chart_ex",
+    "cui_canvas", "cui_canvas_ex", "cui_line_chart_ex", "cui_bar_chart_ex", "cui_dot_chart_ex",
     "cui_event_track_ex", "cui_draw_polyline", "cui_draw_polygon",
     "cui_donut_chart_ex", "cui_split_begin", "cui_split_next", "cui_split_end",
 }
@@ -424,6 +424,7 @@ class Spec:
     detail: str = ""
     struct: str | None = None
     consumes: int = 1
+    count: str = ""
 
 
 def scalar_kind(ctype: str, model: Model) -> str | None:
@@ -550,6 +551,10 @@ def classify(func: Func, model: Model) -> tuple[list[Spec], str]:
                 continue
             if pointed not in model.structs:
                 raise Unsupported(f"takes `{ctype}`, an unknown type")
+            if not model.structs[pointed].fields:
+                # e.g. cui_gpu_renderer: the header only forward-declares it, so
+                # the binding cannot allocate one of its own.
+                raise Unsupported(f"takes `{ctype}`, an opaque handle type")
             if is_plain(model.structs[pointed], model) and ctype.startswith("const "):
                 specs.append(Spec("struct_seq", name, ctype, struct=pointed, consumes=2 if has_count else 1))
                 index += 2 if has_count else 1
@@ -588,6 +593,105 @@ def classify(func: Func, model: Model) -> tuple[list[Spec], str]:
     if has_text:
         retkind = "text_result_void" if retkind == "void" else "text_result"
     return specs, retkind
+
+
+def classify_override(func: Func, model: Model) -> tuple[list[Spec], str] | None:
+    """Explicit signatures for functions whose pointer parameters are arrays.
+
+    The generic rules see ``T *`` and assume a single out-parameter.  These
+    functions take a caller-owned array instead (in/out or out-only), so a
+    single local would be a buffer overflow.  Each spec keeps the C argument
+    order: a ``scalar_array`` consumes one pointer and uses ``count`` (a Python
+    argument name) for its length.
+    """
+    name = func.name
+    if name == "cui_otp_input":
+        raise Unsupported(
+            "takes a caller-owned char buffer with an int capacity, not a size_t cap pair"
+        )
+    if name == "cui_markdown_apply_task":
+        raise Unsupported("edits a caller-owned markdown text buffer in place")
+    if name in ("cui_diff_view_rows", "cui_diff_words", "cui_kv_editor_ex"):
+        # `rows`, `old_ranges`/`new_ranges` and `pairs` are arrays of structs
+        # sized by a later `cap`/`capacity` argument.  The generic rule sees
+        # one `T *` and would pass a single struct.
+        raise Unsupported("takes a caller-owned struct array sized by a separate capacity argument")
+    if name == "cui_prop_vec_ex":
+        return (
+            [
+                Spec("ctx", "ctx", "cui_ctx *"),
+                Spec("cstr", "label", "const char *"),
+                Spec("scalar_array", "value", "float *", detail="float", count="components"),
+                Spec("int", "components", "int"),
+                Spec("opts", "opts_", "const cui_prop_opts *", struct="cui_prop_opts"),
+            ],
+            "bool",
+        )
+    if name == "cui_reorder_begin":
+        return (
+            [
+                Spec("ctx", "ctx", "cui_ctx *"),
+                Spec("cstr", "id", "const char *"),
+                Spec("scalar_array", "order", "int *", detail="int", count="count"),
+                Spec("int", "count", "int"),
+            ],
+            "void",
+        )
+    if name == "cui_palette_strip_ex":
+        return (
+            [
+                Spec("ctx", "ctx", "cui_ctx *"),
+                Spec("cstr", "label", "const char *"),
+                Spec("scalar_array", "colors", "cui_color *", detail="Color", count="count"),
+                Spec("scalar_array", "locked", "_Bool *", detail="bool", count="count"),
+                Spec("int", "count", "int"),
+                Spec("opts", "opts_", "const cui_palette_strip_opts *", struct="cui_palette_strip_opts"),
+            ],
+            "int",
+        )
+    if name == "cui_heatmap_ex":
+        return (
+            [
+                Spec("ctx", "ctx", "cui_ctx *"),
+                Spec("cstr", "id", "const char *"),
+                Spec("num_matrix", "values", "const float *", detail="float", count="rows * cols"),
+                Spec("int", "rows", "int"),
+                Spec("int", "cols", "int"),
+                Spec("opts", "opts_", "const cui_heatmap_opts *", struct="cui_heatmap_opts"),
+            ],
+            "int",
+        )
+    if name == "cui_calendar_heatmap_ex":
+        return (
+            [
+                Spec("ctx", "ctx", "cui_ctx *"),
+                Spec("cstr", "id", "const char *"),
+                Spec("value", "start", "cui_date", detail="Date", struct="cui_date"),
+                Spec("num_seq", "values", "const float *", consumes=2),
+                Spec("opts", "opts_", "const cui_calendar_heatmap_opts *", struct="cui_calendar_heatmap_opts"),
+            ],
+            "bool",
+        )
+    if name == "cui_level_meter_ex":
+        return (
+            [
+                Spec("ctx", "ctx", "cui_ctx *"),
+                Spec("cstr", "id", "const char *"),
+                Spec("num_seq", "levels", "const float *", consumes=2),
+                Spec("opts", "opts_", "const cui_level_meter_opts *", struct="cui_level_meter_opts"),
+            ],
+            "bool",
+        )
+    if name == "cui_voice_resample":
+        return (
+            [
+                Spec("num_seq", "levels", "const float *", consumes=2),
+                Spec("scalar_array", "out", "float *", detail="float", count="columns"),
+                Spec("int", "columns", "int"),
+            ],
+            "int",
+        )
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -892,7 +996,7 @@ def emit_model(model: Model, arrays: list[str]) -> str:
         for field in struct.fields:
             pytype = _py_field_type(field, model)
             if pytype is not None:
-                lines.append(f"    {safe(field.name)}: {pytype} = None")
+                lines.append(f"    {safe(field.name)}: {pytype} = {_py_field_default(field, model)}")
         lines.append("")
         lines.append("")
     return "\n".join(lines)
@@ -907,12 +1011,24 @@ def _py_field_type(field: Field, model: Model) -> str | None:
     if ctype in FLOAT_CTYPES:
         return "float"
     if ctype in ("const char *", "char *"):
-        return "str"
+        return "str | None"
     if ctype in VALUE_STRUCTS:
-        return VALUE_STRUCTS[ctype]
+        return VALUE_STRUCTS[ctype] + " | None"
     if model.is_enum(ctype):
         return "int"
     return None
+
+
+def _py_field_default(field: Field, model: Model) -> str:
+    """A type-appropriate default: C's zero value, never None for a number."""
+    ctype = field.ctype.strip()
+    if ctype in BOOL_CTYPES:
+        return "False"
+    if ctype in INT_CTYPES or model.is_enum(ctype):
+        return "0"
+    if ctype in FLOAT_CTYPES:
+        return "0.0"
+    return "None"
 
 
 # ---------------------------------------------------------------------------
@@ -1012,11 +1128,17 @@ from ._types import Color, Corners, Date, KeyCombo, Rect, Size, TextResult, Vec2
 from .cui_decl cimport *
 
 cdef inline bytes _utf8(object value):
+    cdef bytes encoded
     if value is None:
         return b""
     if isinstance(value, bytes):
+        if b"\\x00" in value:
+            raise ValueError("CUI strings cannot contain NUL bytes")
         return value
-    return value.encode("utf-8")
+    encoded = value.encode("utf-8")
+    if b"\\x00" in encoded:
+        raise ValueError("CUI strings cannot contain NUL bytes")
+    return encoded
 
 
 cdef inline object _decode(const char *value):
@@ -1034,6 +1156,72 @@ cdef inline void _keep_alive(Context ctx, object value):
         ctx._keep.append(value)
     else:
         _KEEP.append(value)
+
+
+cdef inline const float *_f_array_any(Context ctx, object values, int *count) except NULL:
+    """A frame-lived C float array, even outside a context (utility functions)."""
+    cdef list seq
+    cdef Py_ssize_t i, n
+    cdef float *buf
+    cdef bytes block
+    if values is None:
+        count[0] = 0
+        return NULL
+    if ctx is not None:
+        return ctx._c_float_array(values, count)
+    seq = list(values)
+    n = len(seq)
+    block = PyBytes_FromStringAndSize(NULL, <Py_ssize_t>sizeof(float) * (n if n else 1))
+    buf = <float *>PyBytes_AsString(block)
+    for i in range(n):
+        buf[i] = <float>seq[i]
+    count[0] = <int>n
+    _KEEP.append(block)
+    return buf
+
+
+cdef inline const double *_d_array_any(Context ctx, object values, int *count) except NULL:
+    """A frame-lived C double array, even outside a context (utility functions)."""
+    cdef list seq
+    cdef Py_ssize_t i, n
+    cdef double *buf
+    cdef bytes block
+    if values is None:
+        count[0] = 0
+        return NULL
+    if ctx is not None:
+        return ctx._c_double_array(values, count)
+    seq = list(values)
+    n = len(seq)
+    block = PyBytes_FromStringAndSize(NULL, <Py_ssize_t>sizeof(double) * (n if n else 1))
+    buf = <double *>PyBytes_AsString(block)
+    for i in range(n):
+        buf[i] = <double>seq[i]
+    count[0] = <int>n
+    _KEEP.append(block)
+    return buf
+
+
+cdef inline const int *_i_array_any(Context ctx, object values, int *count) except NULL:
+    """A frame-lived C int array, even outside a context (utility functions)."""
+    cdef list seq
+    cdef Py_ssize_t i, n
+    cdef int *buf
+    cdef bytes block
+    if values is None:
+        count[0] = 0
+        return NULL
+    if ctx is not None:
+        return ctx._c_int_array(values, count)
+    seq = list(values)
+    n = len(seq)
+    block = PyBytes_FromStringAndSize(NULL, <Py_ssize_t>sizeof(int) * (n if n else 1))
+    buf = <int *>PyBytes_AsString(block)
+    for i in range(n):
+        buf[i] = <int>seq[i]
+    count[0] = <int>n
+    _KEEP.append(block)
+    return buf
 
 
 cdef inline const char *const *_s_array_any(Context ctx, object values, int *count) except NULL:
@@ -1058,6 +1246,100 @@ cdef inline const char *const *_s_array_any(Context ctx, object values, int *cou
     _KEEP.append(encoded)
     _KEEP.append(block)
     return <const char *const *>arr
+
+
+# Caller-owned arrays for the few functions that read and write T[count]:
+# the initial values come from Python, the C side edits the block in place and
+# the wrapper returns the whole array again.  The block lives in the frame's
+# keep-alive list (or _KEEP when the function has no context).
+cdef inline bytes _io_block(int count, size_t item_size):
+    if count < 0:
+        raise ValueError("count must not be negative")
+    return PyBytes_FromStringAndSize(NULL, <Py_ssize_t>item_size * (count if count > 0 else 1))
+
+
+cdef inline float *_float_array_io(Context ctx, object values, int count) except NULL:
+    cdef float *buf
+    cdef bytes block = _io_block(count, sizeof(float))
+    cdef list seq
+    cdef Py_ssize_t i
+    buf = <float *>PyBytes_AsString(block)
+    memset(buf, 0, sizeof(float) * (count if count > 0 else 1))
+    if values is not None:
+        seq = list(values)
+        if len(seq) != count:
+            raise ValueError("expected %d values, got %d" % (count, len(seq)))
+        for i in range(count):
+            buf[i] = <float>seq[i]
+    _keep_alive(ctx, block)
+    return buf
+
+
+cdef inline object _float_array_out(const float *buf, int count):
+    return [float(buf[i]) for i in range(count)]
+
+
+cdef inline int *_int_array_io(Context ctx, object values, int count) except NULL:
+    cdef int *buf
+    cdef bytes block = _io_block(count, sizeof(int))
+    cdef list seq
+    cdef Py_ssize_t i
+    buf = <int *>PyBytes_AsString(block)
+    memset(buf, 0, sizeof(int) * (count if count > 0 else 1))
+    if values is not None:
+        seq = list(values)
+        if len(seq) != count:
+            raise ValueError("expected %d values, got %d" % (count, len(seq)))
+        for i in range(count):
+            buf[i] = <int>seq[i]
+    _keep_alive(ctx, block)
+    return buf
+
+
+cdef inline object _int_array_out(const int *buf, int count):
+    return [int(buf[i]) for i in range(count)]
+
+
+cdef inline c_bool *_bool_array_io(Context ctx, object values, int count) except NULL:
+    cdef c_bool *buf
+    cdef bytes block = _io_block(count, sizeof(c_bool))
+    cdef list seq
+    cdef Py_ssize_t i
+    buf = <c_bool *>PyBytes_AsString(block)
+    memset(buf, 0, sizeof(c_bool) * (count if count > 0 else 1))
+    if values is not None:
+        seq = list(values)
+        if len(seq) != count:
+            raise ValueError("expected %d values, got %d" % (count, len(seq)))
+        for i in range(count):
+            buf[i] = <c_bool>bool(seq[i])
+    _keep_alive(ctx, block)
+    return buf
+
+
+cdef inline object _bool_array_out(const c_bool *buf, int count):
+    return [bool(buf[i]) for i in range(count)]
+
+
+cdef inline cui_color *_color_array_io(Context ctx, object values, int count) except NULL:
+    cdef cui_color *buf
+    cdef bytes block = _io_block(count, sizeof(cui_color))
+    cdef list seq
+    cdef Py_ssize_t i
+    buf = <cui_color *>PyBytes_AsString(block)
+    memset(buf, 0, sizeof(cui_color) * (count if count > 0 else 1))
+    if values is not None:
+        seq = list(values)
+        if len(seq) != count:
+            raise ValueError("expected %d values, got %d" % (count, len(seq)))
+        for i in range(count):
+            to_color(seq[i], &buf[i])
+    _keep_alive(ctx, block)
+    return buf
+
+
+cdef inline object _color_array_out(const cui_color *buf, int count):
+    return [from_color(&buf[i]) for i in range(count)]
 
 '''
 
@@ -1146,13 +1428,15 @@ def pack_function(model: Model, struct_name: str) -> str:
         elif ctype in FLOAT_CTYPES:
             lines.append(f"        buf[i].{fname} = <{ctype}>item.{fname}")
         elif ctype in ("const char *", "char *"):
-            lines.append(f"        pycui_strings.append(_utf8(item.{fname}))")
+            # None means NULL in C (an optional label or badge), not "".
+            lines.append(f"        if item.{fname} is not None:")
+            lines.append(f"            pycui_strings.append(_utf8(item.{fname}))")
             if field.name in PY_KEYWORDS:
                 lines.append(
-                    f"        pycui_set_{struct_name}_{field.name}(&buf[i], <const char *>pycui_strings[len(pycui_strings) - 1])"
+                    f"            pycui_set_{struct_name}_{field.name}(&buf[i], <const char *>pycui_strings[len(pycui_strings) - 1])"
                 )
             else:
-                lines.append(f"        buf[i].{fname} = <const char *>pycui_strings[len(pycui_strings) - 1]")
+                lines.append(f"            buf[i].{fname} = <const char *>pycui_strings[len(pycui_strings) - 1]")
         elif ctype in VALUE_STRUCTS:
             fn = {"cui_color": "to_color", "cui_size": "to_size", "cui_date": "to_date",
                   "cui_vec2": "to_vec2", "cui_rect": "to_rect"}[ctype]
@@ -1203,6 +1487,8 @@ def emit_function(func: Func, specs: list[Spec], retkind: str, model: Model) -> 
                     continue  # `int _` is CUI's options-struct marker
                 if safe(field.name) in taken:
                     continue  # the required argument of the same name wins
+                if not field_supported(field, model):
+                    continue  # pointers and callbacks: not expressible as a keyword yet
                 keyword.append(field_arg(field))
                 setup.extend(field_assign(field, "opts.", model, struct.name, cdefs))
             continue
@@ -1248,6 +1534,19 @@ def emit_function(func: Func, specs: list[Spec], retkind: str, model: Model) -> 
                 setup.append(f"    to_{_value_fn(spec.detail)}({spec.name}, &{local})")
                 outs.append(f"from_{_value_fn(spec.detail)}(&{local})")
             args.append(f"&{local}")
+            continue
+        if spec.kind == "scalar_array":
+            # A caller-owned T[count] that CUI reads and writes back.
+            ctype = {"float": "float", "int": "int", "bool": "c_bool", "Color": "cui_color"}[spec.detail]
+            helper = spec.detail.lower() + "_array"
+            local = f"pycui_arr_{spec.name}"
+            required.append(spec.name)
+            cdefs.append(f"    cdef {ctype} *{local}")
+            cdefs.append(f"    cdef int pycui_count_{spec.name} = {spec.count}")
+            ctx_arg = "ctx" if has_ctx else "None"
+            setup.append(f"    {local} = _{helper}_io({ctx_arg}, {spec.name}, pycui_count_{spec.name})")
+            args.append(local)
+            outs.append(f"_{helper}_out({local}, pycui_count_{spec.name})")
             continue
         if spec.kind == "bool":
             required.append(spec.name)
@@ -1295,11 +1594,25 @@ def emit_function(func: Func, specs: list[Spec], retkind: str, model: Model) -> 
         elif spec.kind == "num_seq":
             required.append(spec.name)
             elem = {"const float *": "float", "const double *": "double", "const int *": "int"}[spec.ctype.strip()]
-            helper = {"float": "_c_float_array", "double": "_c_double_array", "int": "_c_int_array"}[elem]
+            helper = {"float": "_f_array_any", "double": "_d_array_any", "int": "_i_array_any"}[elem]
+            ctx_arg = "ctx" if has_ctx else "None"
             cdefs.append(f"    cdef const {elem} *pycui_ptr_{spec.name}")
             cdefs.append(f"    cdef int pycui_n_{spec.name}")
-            setup.append(f"    pycui_ptr_{spec.name} = ctx.{helper}({spec.name}, &pycui_n_{spec.name})")
+            setup.append(f"    pycui_ptr_{spec.name} = {helper}({ctx_arg}, {spec.name}, &pycui_n_{spec.name})")
             args.extend([f"pycui_ptr_{spec.name}", f"pycui_n_{spec.name}"])
+        elif spec.kind == "num_matrix":
+            # A flat float array whose length is a function of other arguments
+            # (heatmap: rows * cols).
+            required.append(spec.name)
+            elem = {"float": "float", "double": "double", "int": "int"}[spec.detail]
+            helper = {"float": "_f_array_any", "double": "_d_array_any", "int": "_i_array_any"}[elem]
+            ctx_arg = "ctx" if has_ctx else "None"
+            cdefs.append(f"    cdef const {elem} *pycui_ptr_{spec.name}")
+            cdefs.append(f"    cdef int pycui_n_{spec.name}")
+            setup.append(f"    pycui_ptr_{spec.name} = {helper}({ctx_arg}, {spec.name}, &pycui_n_{spec.name})")
+            setup.append(f"    if pycui_n_{spec.name} != {spec.count}:")
+            setup.append(f'        raise ValueError("{spec.name} needs {spec.count} items, got %d" % pycui_n_{spec.name})')
+            args.append(f"pycui_ptr_{spec.name}")
         elif spec.kind == "struct_seq":
             required.append(spec.name)
             cdefs.append(f"    cdef void *pycui_ptr_{spec.name}")
@@ -1395,6 +1708,21 @@ def field_arg(field: Field) -> str:
     return f"{name}=None"
 
 
+def field_supported(field: Field, model: Model) -> bool:
+    """True when the generated wrapper can marshal this options field."""
+    ctype = field.ctype.strip()
+    return (
+        ctype in BOOL_CTYPES
+        or ctype in INT_CTYPES
+        or ctype in FLOAT_CTYPES
+        or model.is_enum(ctype)
+        # `char *` fields are caller-owned editable buffers (capacity in a
+        # sibling field): a Python str is immutable, so those stay unwrapped.
+        or ctype in ("const char *", "const char *const *")
+        or ctype in VALUE_STRUCTS
+    )
+
+
 def field_assign(field: Field, prefix: str, model: Model, struct_name: str = "",
                  cdefs: list[str] | None = None) -> list[str]:
     name = safe(field.name)
@@ -1472,6 +1800,8 @@ def _pyi_type(spec: Spec, model: Model) -> str:
         return "Sequence[str]"
     if kind == "num_seq":
         return "Sequence[float]"
+    if kind == "num_matrix":
+        return "Sequence[float]"
     if kind == "struct_seq":
         return f"Sequence[{camel(spec.struct or '')}]"
     if kind == "handle":
@@ -1480,6 +1810,15 @@ def _pyi_type(spec: Spec, model: Model) -> str:
         return spec.detail
     if kind == "out_cstr":
         return "str | None"
+    if kind == "scalar_array":
+        elem = {"float": "float", "int": "int", "bool": "bool", "Color": "Color"}[spec.detail]
+        return f"Sequence[{elem}]"
+    if kind == "out_scalar":
+        if spec.detail == "bool":
+            return "bool"
+        if spec.detail in ("float", "double"):
+            return "float"
+        return "int"
     return "Any"
 
 
@@ -1511,7 +1850,8 @@ def emit_api_pyi(model: Model, plan: dict[str, tuple[list[Spec], str]], arrays: 
                 struct = model.structs[spec.struct]
                 taken = {s.name for s in specs if s.kind not in ("opts", "ctx")}
                 for field in struct.fields:
-                    if field.name.startswith("_") or safe(field.name) in taken:
+                    if (field.name.startswith("_") or safe(field.name) in taken
+                            or not field_supported(field, model)):
                         continue
                     keyword.append(f"{safe(field.name)}: {_pyi_field_type(field, model)} = ...")
                 continue
@@ -1522,9 +1862,12 @@ def emit_api_pyi(model: Model, plan: dict[str, tuple[list[Spec], str]], arrays: 
             if spec.kind == "text_buffer":
                 optional.append("text: str = ...")
                 continue
-            (optional if spec.kind == "handle" else required).append(
-                f"{spec.name}: {_pyi_type(spec, model)}"
-            )
+            if spec.kind == "scalar_array":
+                elem = {"float": "float", "int": "int", "bool": "bool", "Color": "Color"}[spec.detail]
+                required.append(f"{spec.name}: Sequence[{elem}]")
+                returns.append(f"list[{elem}]")
+                continue
+            required.append(f"{spec.name}: {_pyi_type(spec, model)}")
         parts.extend(required)
         parts.extend(optional)
         if keyword:
@@ -1576,9 +1919,9 @@ def emit_init_pyi(model: Model) -> str:
         "",
         "from typing import Any, Sequence",
         "",
-        "from ._cui import App, Context, DrawData, SoftwareRenderer, file_dialog",
+        "from ._cui import App, Context, DrawData, SoftwareRenderer, file_dialog, open_url",
         "from ._gen.model import *",
-        "from ._types import CanvasResult, ChartAnnotation, Color, Corners, Date, DotChartResult, DotSeries, EventTrackResult, KeyCombo, Rect, Series, Size, SizeKind, TextFlags, TextMetrics, TextResult, Vec2",
+        "from ._types import CanvasResult, ChartAnnotation, Color, Corners, Date, DotChartResult, DotSeries, EventTrackResult, KeyCombo, Rect, Series, Size, SizeKind, TextFlags, TextMetrics, TextResult, Vec2, WindowPlacement",
         "from .ui import UI",
         "",
         "__version__: str",
@@ -1673,7 +2016,8 @@ def main() -> int:
             skipped[func.name] = "wrapped by hand in `_cui.pyx`"
             continue
         try:
-            specs, retkind = classify(func, model)
+            override = classify_override(func, model)
+            specs, retkind = override if override is not None else classify(func, model)
             for spec in specs:
                 if spec.kind == "handle":
                     handles.add(spec.struct)
@@ -1683,6 +2027,22 @@ def main() -> int:
             skipped[func.name] = str(exc)
             continue
         plan[func.name] = (specs, retkind)
+
+    # Two C functions can share a Python name: CUI keeps a legacy
+    # ``cui_spinner`` beside the option-taking ``cui_spinner_ex``.  The _ex form
+    # is a superset, so it owns the name and the legacy entry is covered by it.
+    by_wrapper: dict[str, list[str]] = {}
+    for name in plan:
+        by_wrapper.setdefault(wrapper_name(name), []).append(name)
+    for wrapper, names in by_wrapper.items():
+        if len(names) < 2:
+            continue
+        preferred = [name for name in names if name.endswith("_ex")]
+        keep = preferred[0] if preferred else names[-1]
+        for name in names:
+            if name != keep:
+                skipped[name] = f"covered by `{keep}` (Python name `{wrapper}`)"
+                del plan[name]
 
     arrays = array_structs(plan, model)
     handle_list = sorted(handles)

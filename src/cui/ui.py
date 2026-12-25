@@ -17,6 +17,7 @@ keyword arguments — is still reachable as ``ui.api`` or by importing
 
 from __future__ import annotations
 
+import functools
 from typing import Any, Callable, Iterable, Sequence
 
 from . import _api
@@ -124,10 +125,11 @@ class _Clip:
 class UI:
     """The component API, bound to one :class:`cui.Context`."""
 
-    __slots__ = ("_ctx",)
+    __slots__ = ("_ctx", "_cache")
 
     def __init__(self, context: Context):
         self._ctx = context
+        self._cache: dict[str, Any] = {}
 
     def __repr__(self):
         return f"<cui.UI {self._ctx!r}>"
@@ -147,12 +149,15 @@ class UI:
     def __getattr__(self, name: str):
         # Fall back to the generated wrapper layer so every CUI function is
         # reachable as ui.<name>(...) without needing a facade method.
+        cached = self._cache.get(name)
+        if cached is not None:
+            return cached
         function = getattr(_api, name, None)
         if function is None or name.startswith("_"):
             raise AttributeError(name)
-        import functools
-
-        return functools.partial(function, self._ctx)
+        bound = functools.partial(function, self._ctx)
+        self._cache[name] = bound
+        return bound
 
     # -- containers --------------------------------------------------------
 
@@ -219,6 +224,22 @@ class UI:
     def toolbar(self, id: str, **opts) -> _Block:
         return _Block(self, lambda: _api.toolbar_begin(self._ctx, id, **opts), lambda: _api.toolbar_end(self._ctx))
 
+    def title_bar(self, id: str = "title", **opts) -> _Block:
+        """The window's title bar, drawn by the app (use with ``custom_title_bar=True``)."""
+        return _Block(
+            self,
+            lambda: _api.title_bar_begin(self._ctx, id, **opts),
+            lambda: _api.title_bar_end(self._ctx),
+        )
+
+    def skeleton_group(self, **opts) -> _Block:
+        """Placeholders inside share one shine (a dither sweep with ``dither=True``)."""
+        return _Block(
+            self,
+            lambda: _api.skeleton_group_begin(self._ctx, **opts),
+            lambda: _api.skeleton_group_end(self._ctx),
+        )
+
     def id(self, value: str | int) -> _Scope:
         """Scope the identity of the widgets inside, like CUI's ``push_id``."""
         return _Scope(lambda: self._ctx.push_id(value), self._ctx.pop_id)
@@ -226,6 +247,13 @@ class UI:
     def disabled(self, disabled: bool = True) -> _Scope:
         """Draw the components inside in their disabled state."""
         return _Scope(lambda: self._ctx.push_disabled(disabled), self._ctx.pop_disabled)
+
+    def click_on_press(self, enabled: bool = True) -> _Scope:
+        """Trigger clicks on mouse press (or back on release) inside the block."""
+        return _Scope(
+            lambda: _api.push_click_on_press(self._ctx, enabled),
+            lambda: _api.pop_click_on_press(self._ctx),
+        )
 
     # -- text --------------------------------------------------------------
 
@@ -437,8 +465,8 @@ class UI:
         """A progress bar; ``value`` is 0..1."""
         _api.progress(self._ctx, value, **opts)
 
-    def spinner(self, size: float = 16.0) -> None:
-        _api.spinner(self._ctx, size)
+    def spinner(self, size: float = 16.0, **opts) -> None:
+        _api.spinner(self._ctx, size, **opts)
 
     def skeleton(self, width: float = 200.0, height: float = 12.0) -> None:
         _api.skeleton(self._ctx, width, height)
@@ -465,13 +493,15 @@ class UI:
 
     # -- charts and custom paint ------------------------------------------
 
-    def canvas(self, id: str, width, height, paint: Callable[[Rect], None]) -> Any:
+    def canvas(self, id: str, width, height, paint: Callable[[Rect], None], **opts) -> Any:
         """A box painted by ``paint(rect)`` while the frame is drawn.
 
         Draw with this same ``ui`` inside the callback; the callback runs after
-        layout, so the rectangle is final.
+        layout, so the rectangle is final.  ``focusable=True`` lets the canvas
+        take keyboard focus and ``component_input=True`` routes keys and text
+        to it (``ui.input_repeated()``, ``ui.key_action_down(...)``).
         """
-        return self._ctx.canvas(id, width, height, paint)
+        return self._ctx.canvas(id, width, height, paint, **opts)
 
     def line_chart(self, id: str, series, **opts) -> None:
         """A line chart from :class:`cui.Series` values."""
