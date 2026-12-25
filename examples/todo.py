@@ -7,27 +7,25 @@ It shows the things most apps need: your own data as the state, a list that
 grows, a filter, a confirmation dialog and saving to a file.
 """
 
-from __future__ import annotations
-
-from dataclasses import dataclass
+from pathlib import Path
 
 import cui
 
-from _common import BACKGROUND, main
+from _common import BACKGROUND, run
 
 MAX_TASKS = 200
-PATH = "todo.txt"
+PATH = Path("todo.txt")
 
 
-@dataclass
 class Task:
-    title: str
-    done: bool = False
+    def __init__(self, title, done=False):
+        self.title = title
+        self.done = done
 
 
 class State:
-    def __init__(self) -> None:
-        self.tasks: list[Task] = []
+    def __init__(self):
+        self.tasks = []
         self.draft = ""
         self.filter = 0  # 0 all, 1 open, 2 done
         self.confirm_clear = False
@@ -35,28 +33,21 @@ class State:
 
     # -- persistence: one task a line, "x Buy milk" or "- Buy milk" --------
 
-    def load(self) -> bool:
-        try:
-            with open(self.path, encoding="utf-8") as handle:
-                for line in handle:
-                    line = line.rstrip("\r\n")
-                    if len(line) < 3:
-                        continue
-                    if len(self.tasks) < MAX_TASKS:
-                        self.tasks.append(Task(line[2:], line[0] == "x"))
-        except OSError:
+    def load(self):
+        if not self.path.exists():
             return False
+        for line in self.path.read_text(encoding="utf-8").splitlines():
+            if len(line) < 3:
+                continue
+            if len(self.tasks) < MAX_TASKS:
+                self.tasks.append(Task(line[2:], line[0] == "x"))
         return True
 
-    def save(self) -> None:
-        try:
-            with open(self.path, "w", encoding="utf-8") as handle:
-                for task in self.tasks:
-                    handle.write(("x " if task.done else "- ") + task.title + "\n")
-        except OSError:
-            pass
+    def save(self):
+        lines = (("x " if task.done else "- ") + task.title + "\n" for task in self.tasks)
+        self.path.write_text("".join(lines), encoding="utf-8")
 
-    def seed(self) -> None:
+    def seed(self):
         self.tasks = [
             Task("Read the CUI tutorial"),
             Task("Port an example to Python"),
@@ -65,7 +56,7 @@ class State:
 
     # -- actions -----------------------------------------------------------
 
-    def add_task(self) -> bool:
+    def add_task(self):
         if not self.draft or len(self.tasks) >= MAX_TASKS:
             return False
         self.tasks.append(Task(self.draft))
@@ -73,7 +64,7 @@ class State:
         return True
 
 
-def frame(ui: cui.UI, state: State) -> None:
+def frame(ui, state):
     done = sum(1 for task in state.tasks if task.done)
     changed = False
 
@@ -132,8 +123,8 @@ def frame(ui: cui.UI, state: State) -> None:
     # A dialog is drawn while its bool is true; closing it sets the bool to false.
     was_open = state.confirm_clear
 
-    def dialog_body(ui: cui.UI) -> None:
-        def footer(ui: cui.UI) -> None:
+    def dialog_body(ui):
+        def footer(ui):
             if ui.button("Cancel"):
                 state.confirm_clear = False
             if ui.button("Clear", variant=cui.ButtonVariant.DANGER):
@@ -160,4 +151,4 @@ if __name__ == "__main__":
     app_state = State()
     if not app_state.load():
         app_state.seed()
-    raise SystemExit(main(frame, app_state, title="To do", width=520, height=640))
+    raise SystemExit(run(frame, app_state, title="To do", width=520, height=640))

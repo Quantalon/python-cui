@@ -9,8 +9,6 @@ The album covers, equalizer and row highlights are custom-painted with
 ``ui.canvas``; the rest mixes stock components with generated cover art.
 """
 
-from __future__ import annotations
-
 import math
 
 import cui
@@ -25,7 +23,7 @@ from _common import (
     TEXT_MUTED,
     TEXT_SECONDARY,
     TRANSPARENT,
-    main,
+    run,
 )
 
 ACTIVE = cui.Color.token(cui.Token.ACTIVE)
@@ -55,7 +53,7 @@ PALETTES = [
 
 
 class State:
-    def __init__(self) -> None:
+    def __init__(self):
         self.nav = 0
         self.playing = 0
         self.playlist = 0
@@ -71,24 +69,24 @@ class State:
         self.track_hover = [False] * len(TRACKS)
 
 
-def compact(ui: cui.UI) -> bool:
+def compact(ui):
     return ui.context.size[0] < 820
 
 
-def fmt_time(seconds: int) -> str:
+def fmt_time(seconds):
     return f"{seconds // 60}:{seconds % 60:02d}"
 
 
 # -- custom painting -------------------------------------------------------
 
 
-def paint_art(ui: cui.UI, art: int, radius: float, icon: bool):
+def paint_art(ui, art, radius, icon):
     """The flat screen-printed sleeve for one palette/composition."""
     bg = cui.Color.rgb(PALETTES[art % 6][0])
     ca = cui.Color.rgb(PALETTES[art % 6][1])
     cb = cui.Color.rgb(PALETTES[art % 6][2])
 
-    def paint(r: cui.Rect) -> None:
+    def paint(r):
         s = r.w
         ui.draw_rect(r, bg, radius=radius)
         with ui.clip(r):
@@ -133,7 +131,7 @@ def paint_art(ui: cui.UI, art: int, radius: float, icon: bool):
     return paint
 
 
-def cover(ui: cui.UI, id: str, art: int, size: float, radius: float) -> None:
+def cover(ui, id, art, size, radius):
     ui.canvas(
         id,
         cui.Size.px(size),
@@ -142,10 +140,10 @@ def cover(ui: cui.UI, id: str, art: int, size: float, radius: float) -> None:
     )
 
 
-def paint_eq(ui: cui.UI, t: float):
+def paint_eq(ui, t):
     """Equalizer bars for the playing row."""
 
-    def paint(r: cui.Rect) -> None:
+    def paint(r):
         for i in range(3):
             h = 4 + 8 * (0.5 + 0.5 * math.sin(t * 6 + i * 1.9))
             ui.draw_rect(
@@ -157,10 +155,10 @@ def paint_eq(ui: cui.UI, t: float):
     return paint
 
 
-def row_background(ui: cui.UI, hovered: bool, selected: bool) -> tuple[bool, bool]:
+def row_background(ui, hovered, selected):
     """The full-row highlight behind a list row; returns clicked and hovered."""
 
-    def paint(r: cui.Rect) -> None:
+    def paint(r):
         if selected:
             ui.draw_rect(r, ACTIVE, radius=10)
         elif hovered:
@@ -173,7 +171,7 @@ def row_background(ui: cui.UI, hovered: bool, selected: bool) -> tuple[bool, boo
 # -- sidebar ---------------------------------------------------------------
 
 
-def library(ui: cui.UI, state: State) -> None:
+def library(ui, state):
     """Navigation and playlists: in the sidebar, or in a drawer when narrow."""
     items = ["Home", "Browse", "Radio"]
     icons = [cui.Icon.HOUSE, cui.Icon.COMPASS, cui.Icon.RADIO]
@@ -216,7 +214,7 @@ def library(ui: cui.UI, state: State) -> None:
                             ui.text(counts[i], size=12, color=TEXT_MUTED, nowrap=True)
 
 
-def sidebar(ui: cui.UI, state: State) -> None:
+def sidebar(ui, state):
     with ui.column(
         width=cui.Size.px(248),
         height=cui.Size.FILL,
@@ -248,12 +246,12 @@ def sidebar(ui: cui.UI, state: State) -> None:
 # -- main content ----------------------------------------------------------
 
 
-def more_menu(ui: cui.UI) -> None:
+def more_menu(ui):
     ui.menu_item("Add to queue", icon=cui.Icon.LIST)
     ui.menu_item("Share", icon=cui.Icon.SHARE_2)
 
 
-def hero(ui: cui.UI, state: State) -> None:
+def hero(ui, state):
     narrow = compact(ui)
     with ui.row(
         width=cui.Size.FILL,
@@ -315,7 +313,7 @@ def hero(ui: cui.UI, state: State) -> None:
                 )
 
 
-def track_list(ui: cui.UI, state: State) -> None:
+def track_list(ui, state):
     album = ui.context.size[0] >= 600  # a phone shows the title, the artist and the length
     with ui.column(width=cui.Size.FILL, gap=2):
         with ui.row(
@@ -423,7 +421,7 @@ def track_list(ui: cui.UI, state: State) -> None:
                             )
 
 
-def made_for_you(ui: cui.UI) -> None:
+def made_for_you(ui):
     names = ["Daily Mix 1", "Focus Flow", "Discover Weekly", "Release Radar"]
     descriptions = [
         "Hollis & Grey, Kaito Mori and more",
@@ -463,7 +461,7 @@ def made_for_you(ui: cui.UI) -> None:
 # -- transport -------------------------------------------------------------
 
 
-def player_bar(ui: cui.UI, state: State) -> None:
+def player_bar(ui, state):
     track = TRACKS[state.playing]
     title, artist, _album, seconds, art_index = track
     narrow = compact(ui)
@@ -578,7 +576,7 @@ def player_bar(ui: cui.UI, state: State) -> None:
 # -- frame -----------------------------------------------------------------
 
 
-def frame(ui: cui.UI, state: State) -> None:
+def frame(ui, state):
     now = ui.context.time
     dt = now - state.time if state.time > 0 else 0.0
     if dt > 0.25:
@@ -649,7 +647,7 @@ def frame(ui: cui.UI, state: State) -> None:
 
 if __name__ == "__main__":
     raise SystemExit(
-        main(
+        run(
             frame,
             State(),
             title="Tempo",

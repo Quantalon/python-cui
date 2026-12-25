@@ -7,13 +7,11 @@ Split view, search, create, edit, pin and delete notes, with keyboard shortcuts
 and a command palette.  On a phone the list and the editor take turns.
 """
 
-from __future__ import annotations
-
-from dataclasses import dataclass
+from pathlib import Path
 
 import cui
 
-from _common import ACCENT, BACKGROUND, SURFACE_MUTED, TEXT_MUTED, TRANSPARENT, main
+from _common import ACCENT, BACKGROUND, SURFACE_MUTED, TEXT_MUTED, TRANSPARENT, run
 
 MAX_NOTES = 64
 TAGS = ["Personal", "Work", "Ideas"]
@@ -27,17 +25,17 @@ COMMANDS = [
 ]
 
 
-@dataclass
 class Note:
-    title: str
-    body: str = ""
-    pinned: bool = False
-    tag: int = 0
+    def __init__(self, title, body="", pinned=False, tag=0):
+        self.title = title
+        self.body = body
+        self.pinned = pinned
+        self.tag = tag
 
 
 class State:
-    def __init__(self) -> None:
-        self.notes: list[Note] = []
+    def __init__(self):
+        self.notes = []
         self.selected = 0
         self.query = ""
         self.split = 0.32
@@ -52,14 +50,14 @@ class State:
 # -- model -----------------------------------------------------------------
 
 
-def matches(note: Note, query: str) -> bool:
+def matches(note, query):
     if not query:
         return True
     haystack = f"{note.title} {note.body}".lower()
     return query.lower() in haystack
 
 
-def add_note(state: State, title: str, body: str, tag: int) -> None:
+def add_note(state, title, body, tag):
     if len(state.notes) >= MAX_NOTES:
         return
     state.notes.append(Note(title, body, False, tag))
@@ -67,7 +65,7 @@ def add_note(state: State, title: str, body: str, tag: int) -> None:
     state.editing = True
 
 
-def delete_selected(state: State) -> None:
+def delete_selected(state):
     if state.selected < 0 or state.selected >= len(state.notes):
         return
     del state.notes[state.selected]
@@ -75,7 +73,7 @@ def delete_selected(state: State) -> None:
         state.selected = len(state.notes) - 1
 
 
-def preview_text(body: str) -> str:
+def preview_text(body):
     """One line of the note: its lines joined with a dot, list markers dropped."""
     if not body:
         return "No content"
@@ -89,39 +87,25 @@ def preview_text(body: str) -> str:
     return preview[:159]
 
 
-def word_count(body: str) -> int:
+def word_count(body):
     """A word has a letter or digit in it, so list dashes do not count."""
-    words = 0
-    in_word = False
-    for char in body:
-        if char.isspace():
-            in_word = False
-            continue
-        if not in_word and char.isalnum():
-            words += 1
-            in_word = True
-    return words
+    return sum(any(char.isalnum() for char in word) for word in body.split())
 
 
-def export_note(ui: cui.UI, note: Note) -> None:
+def export_note(ui, note):
     name = f"{note.title or 'note'}.txt"
     path = cui.file_dialog(kind=cui.FileDialogKind.SAVE, title="Export note",
                            filter_name="Text", filter="txt", default_name=name)
     if not path:
         return
-    try:
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write(f"{note.title}\n\n{note.body}\n")
-    except OSError:
-        ui.toast("Could not write the file", tone=cui.Tone.DANGER)
-    else:
-        ui.toast("Note exported", description=path, tone=cui.Tone.SUCCESS)
+    Path(path).write_text(f"{note.title}\n\n{note.body}\n", encoding="utf-8")
+    ui.toast("Note exported", description=path, tone=cui.Tone.SUCCESS)
 
 
 # -- panes -----------------------------------------------------------------
 
 
-def list_pane(ui: cui.UI, state: State) -> None:
+def list_pane(ui, state):
     with ui.column(width=cui.Size.FILL, height=cui.Size.FILL, bg=SURFACE_MUTED,
                    pad=12, gap=10):
         with ui.row(gap=8, pad_x=4, pad_top=4):
@@ -156,8 +140,7 @@ def list_pane(ui: cui.UI, state: State) -> None:
                             state.selected = index
                             state.editing = True
 
-                        def note_menu(ui: cui.UI, note: Note = note,
-                                      index: int = index) -> None:
+                        def note_menu(ui, note=note, index=index):
                             if ui.menu_item("Unpin" if note.pinned else "Pin to top",
                                             icon=cui.Icon.BOOKMARK):
                                 note.pinned = not note.pinned
@@ -175,7 +158,7 @@ def list_pane(ui: cui.UI, state: State) -> None:
                                description="Try another search or create a note.")
 
 
-def editor_pane(ui: cui.UI, state: State) -> None:
+def editor_pane(ui, state):
     with ui.column(width=cui.Size.FILL, height=cui.Size.FILL,
                    pad_x=16 if state.one_pane else 40,
                    pad_y=16 if state.one_pane else 28, gap=16):
@@ -202,7 +185,7 @@ def editor_pane(ui: cui.UI, state: State) -> None:
                               color=ACCENT if note.pinned else TRANSPARENT):
                 note.pinned = not note.pinned
 
-            def note_actions(ui: cui.UI, note: Note = note) -> None:
+            def note_actions(ui, note=note):
                 for tag in range(3):
                     if ui.menu_item(TAGS[tag], icon=cui.Icon.TAG, checked=note.tag == tag):
                         note.tag = tag
@@ -230,7 +213,7 @@ def editor_pane(ui: cui.UI, state: State) -> None:
 # -- frame -----------------------------------------------------------------
 
 
-def frame(ui: cui.UI, state: State) -> None:
+def frame(ui, state):
     if ui.shortcut(cui.Mod.PRIMARY, cui.Key.KEY_N):
         add_note(state, "Untitled", "", 0)
     if ui.shortcut(cui.Mod.PRIMARY, cui.Key.KEY_K):
@@ -254,8 +237,8 @@ def frame(ui: cui.UI, state: State) -> None:
 
     was_open = state.confirm_delete
 
-    def dialog_body(ui: cui.UI) -> None:
-        def footer(ui: cui.UI) -> None:
+    def dialog_body(ui):
+        def footer(ui):
             if ui.button("Cancel"):
                 state.confirm_delete = False
             if ui.button("Delete note", variant=cui.ButtonVariant.DANGER):
@@ -284,7 +267,7 @@ def frame(ui: cui.UI, state: State) -> None:
         ui.set_theme(cui.ThemeMode.DARK if state.dark else cui.ThemeMode.LIGHT)
 
 
-def seed(state: State) -> None:
+def seed(state):
     add_note(state, "Launch checklist",
              "Ship the 1.0 release.\n\n- Final pass on docs\n- Record the demo video\n"
              "- Write the announcement post\n- Celebrate", 1)
@@ -305,5 +288,5 @@ def seed(state: State) -> None:
 if __name__ == "__main__":
     app_state = State()
     seed(app_state)
-    raise SystemExit(main(frame, app_state, title="Notes", width=1100, height=720,
+    raise SystemExit(run(frame, app_state, title="Notes", width=1100, height=720,
                           accent=cui.Accent.AMBER))

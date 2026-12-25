@@ -7,15 +7,13 @@ Section navigation, forms, preferences and a danger zone.  On a narrow window
 the sections become tabs and each setting's label sits above its control.
 """
 
-from __future__ import annotations
-
 import cui
 
-from _common import DANGER, TEXT_SECONDARY, main
+from _common import DANGER, TEXT_SECONDARY, run
 
 
 class State:
-    def __init__(self) -> None:
+    def __init__(self):
         self.section = 0
         self.first = "Maya"
         self.last = "Okafor"
@@ -41,14 +39,14 @@ class State:
         self.dirty = False
 
 
-def field_row(ui: cui.UI, title: str, desc: str | None) -> None:
+def field_row(ui, title, desc):
     with ui.column(width=cui.Size.FILL, min_width=200, max_width=240, gap=3):
         ui.label(title)
         if desc:
             ui.text(desc, size=12, color=TEXT_SECONDARY)
 
 
-def profile(ui: cui.UI, state: State) -> None:
+def profile(ui, state):
     with ui.card(gap=24):
         with ui.row(gap=16):
             ui.avatar("Maya Okafor", size=64)
@@ -96,7 +94,7 @@ def profile(ui: cui.UI, state: State) -> None:
             state.language = language
 
 
-def notifications(ui: cui.UI, state: State) -> None:
+def notifications(ui, state):
     with ui.card(gap=20):
         with ui.row(align=cui.Align.START, gap=24, wrap=True, width=cui.Size.FILL):
             field_row(ui, "Email", "What we send to your inbox.")
@@ -121,7 +119,7 @@ def notifications(ui: cui.UI, state: State) -> None:
                     description="Show a banner even when the app is in the background.")
 
 
-def appearance(ui: cui.UI, state: State) -> None:
+def appearance(ui, state):
     with ui.card(gap=20):
         with ui.row(gap=24, wrap=True, width=cui.Size.FILL):
             field_row(ui, "Theme", "Choose how the app looks.")
@@ -154,7 +152,7 @@ def appearance(ui: cui.UI, state: State) -> None:
             ui.set_reduced_motion(state.reduced_motion)
 
 
-def account(ui: cui.UI, state: State) -> None:
+def account(ui, state):
     with ui.card(gap=16):
         ui.label("Sessions")
         ui.list_item("MacBook Pro, Berlin", icon=cui.Icon.MONITOR, subtitle="This device",
@@ -175,12 +173,12 @@ def account(ui: cui.UI, state: State) -> None:
 
     was_open = state.confirm_delete
 
-    def dialog_body(ui: cui.UI) -> None:
+    def dialog_body(ui):
         result = ui.text_input("confirm", value=state.confirm_text, placeholder="DELETE",
                                autofocus=True)
         state.confirm_text = result.text
 
-        def footer(ui: cui.UI) -> None:
+        def footer(ui):
             if ui.button("Cancel"):
                 state.confirm_delete = False
             if ui.button("Delete account", variant=cui.ButtonVariant.DANGER,
@@ -201,7 +199,7 @@ def account(ui: cui.UI, state: State) -> None:
     state.confirm_delete = state.confirm_delete and still_open
 
 
-def frame(ui: cui.UI, state: State) -> None:
+def frame(ui, state):
     sections = ["Profile", "Notifications", "Appearance", "Account"]
     icons = [cui.Icon.USER, cui.Icon.BELL, cui.Icon.PALETTE, cui.Icon.SHIELD]
     descs = ["How others see you.", "Choose what you hear about.", "Make it yours.",
@@ -249,4 +247,4 @@ def frame(ui: cui.UI, state: State) -> None:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(frame, State(), title="Settings", width=1180, height=860))
+    raise SystemExit(run(frame, State(), title="Settings", width=1180, height=860))

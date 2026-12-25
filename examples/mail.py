@@ -9,10 +9,6 @@ time.  Each list row paints its own selection/hover fill and hairline with
 ``ui.canvas`` and the immediate drawing helpers, as the C ``paint_row`` does.
 """
 
-from __future__ import annotations
-
-from dataclasses import dataclass
-
 import cui
 
 from _common import (
@@ -25,30 +21,31 @@ from _common import (
     TEXT_SECONDARY,
     TRANSPARENT,
     WARNING,
-    main,
+    run,
 )
 
 ACTIVE = cui.Color.token(cui.Token.ACTIVE)
 
 
-@dataclass
 class Message:
     """One mail row, the fields of the C ``message`` struct."""
 
-    sender: str
-    email: str
-    subject: str
-    preview: str
-    time: str
-    body: str
-    folder: int  # 0 inbox, 1 starred, 2 sent, 3 archive
-    unread: bool
-    starred: bool
-    label: int  # -1 none, else tone
+    def __init__(self, sender, email, subject, preview, time, body,
+                 folder, unread, starred, label):
+        self.sender = sender
+        self.email = email
+        self.subject = subject
+        self.preview = preview
+        self.time = time
+        self.body = body
+        self.folder = folder  # 0 inbox, 1 starred, 2 sent, 3 archive
+        self.unread = unread
+        self.starred = starred
+        self.label = label  # -1 none, else tone
 
 
 class State:
-    def __init__(self) -> None:
+    def __init__(self):
         self.folder = 0
         self.selected = 0
         self.query = ""
@@ -62,7 +59,7 @@ class State:
         self.panes = 3  # 3, 2 or 1, from the window width
         self.reading = False  # one pane: the message is open
         self.drawer = False  # folders in a drawer below three panes
-        self.hover: dict[int, bool] = {}  # per row, the C canvas bool state
+        self.hover = {}  # per row, the C canvas bool state
         self.messages = [
             Message(
                 "Jonas Berg", "jonas@northlight.io",
@@ -117,7 +114,7 @@ class State:
         self.messages[0].unread = False
 
 
-def match(message: Message, query: str) -> bool:
+def match(message, query):
     """The C ``match``: a case-insensitive substring of sender, subject, preview."""
     if not query:
         return True
@@ -125,13 +122,13 @@ def match(message: Message, query: str) -> bool:
     return query.lower() in hay
 
 
-def in_folder(message: Message, folder: int) -> bool:
+def in_folder(message, folder):
     if folder == 1:
         return message.starred
     return message.folder == folder
 
 
-def folders(ui: cui.UI, state: State, drawer: bool) -> None:
+def folders(ui, state, drawer):
     names = ["Inbox", "Starred", "Sent", "Archive"]
     icons = [cui.Icon.INBOX, cui.Icon.STAR, cui.Icon.SEND, cui.Icon.ARCHIVE]
     with ui.column(width=cui.Size.FILL, height=cui.Size.FILL,
@@ -165,8 +162,7 @@ def folders(ui: cui.UI, state: State, drawer: bool) -> None:
                 ui.badge(label, tone=tone)
 
 
-def paint_row(ui: cui.UI, rect: cui.Rect, hovered: bool, selected: bool,
-              last: bool) -> None:
+def paint_row(ui, rect, hovered, selected, last):
     """The C ``paint_row``: a quiet fill when selected or hovered, a hairline between."""
     if selected:
         ui.draw_rect(rect, ACTIVE, radius=10)
@@ -177,7 +173,7 @@ def paint_row(ui: cui.UI, rect: cui.Rect, hovered: bool, selected: bool,
                               rect.w - 38, 1), BORDER_SUBTLE)
 
 
-def message_list(ui: cui.UI, state: State) -> None:
+def message_list(ui, state):
     names = ["Inbox", "Starred", "Sent", "Archive"]
     with ui.column(width=cui.Size.FILL, height=cui.Size.FILL, gap=10, pad=12):
         with ui.row(pad_x=4, pad_top=4, gap=6, width=cui.Size.FILL):
@@ -207,9 +203,8 @@ def message_list(ui: cui.UI, state: State) -> None:
                     last = (following >= len(state.messages)
                             or state.selected == following)
                     with ui.box(dir=cui.Dir.STACK, width=cui.Size.FILL):
-                        def paint(rect: cui.Rect, hovered: bool = hover,
-                                  selected: bool = state.selected == i,
-                                  is_last: bool = last) -> None:
+                        def paint(rect, hovered=hover, selected=state.selected == i,
+                                  is_last=last):
                             paint_row(ui, rect, hovered, selected, is_last)
 
                         result = ui.canvas("bg", cui.Size.FILL, cui.Size.FILL, paint)
@@ -242,7 +237,7 @@ def message_list(ui: cui.UI, state: State) -> None:
                                 ui.text(message.preview, size=12, color=TEXT_SECONDARY,
                                         nowrap=True)
 
-                    def row_menu(ui: cui.UI, message: Message = message) -> None:
+                    def row_menu(ui, message=message):
                         if ui.menu_item("Mark as read" if message.unread else "Mark as unread",
                                         icon=cui.Icon.MAIL):
                             message.unread = not message.unread
@@ -258,7 +253,7 @@ def message_list(ui: cui.UI, state: State) -> None:
                                description="You are all caught up.")
 
 
-def reading_pane(ui: cui.UI, state: State) -> None:
+def reading_pane(ui, state):
     with ui.column(width=cui.Size.FILL, height=cui.Size.FILL):
         if state.selected < 0:
             with ui.column(width=cui.Size.FILL, height=cui.Size.FILL,
@@ -307,7 +302,7 @@ def reading_pane(ui: cui.UI, state: State) -> None:
             ui.text(message.body, line_height=1.6)
 
 
-def frame(ui: cui.UI, state: State) -> None:
+def frame(ui, state):
     if not ui.wants_keyboard() and ui.key_pressed(cui.Key.KEY_C):
         state.compose = True
     width = ui.context.size[0]
@@ -338,7 +333,7 @@ def frame(ui: cui.UI, state: State) -> None:
 
     was_open = state.drawer
 
-    def drawer_body(ui: cui.UI) -> None:
+    def drawer_body(ui):
         folders(ui, state, True)
 
     still_open = ui.sheet("Mail", open=was_open, side=cui.Side.LEFT, size=280,
@@ -347,7 +342,7 @@ def frame(ui: cui.UI, state: State) -> None:
 
     was_open = state.compose
 
-    def compose_body(ui: cui.UI) -> None:
+    def compose_body(ui):
         result = ui.text_input("to", value=state.to, label="To",
                                icon=cui.Icon.AT_SIGN, autofocus=True)
         state.to = result.text
@@ -357,7 +352,7 @@ def frame(ui: cui.UI, state: State) -> None:
                              placeholder="Write your message")
         state.body = result.text
 
-        def footer(ui: cui.UI) -> None:
+        def footer(ui):
             if ui.button("Discard", variant=cui.ButtonVariant.GHOST):
                 state.compose = False
                 state.to = state.subject = state.body = ""
@@ -377,5 +372,5 @@ def frame(ui: cui.UI, state: State) -> None:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(frame, State(), title="Mail", width=1280, height=800,
+    raise SystemExit(run(frame, State(), title="Mail", width=1280, height=800,
                           theme=cui.ThemeMode.LIGHT, accent=cui.Accent.BLUE))

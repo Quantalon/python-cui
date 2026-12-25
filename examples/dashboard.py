@@ -10,23 +10,14 @@ The binding does not expose CUI's table sort pointer, so the table keeps the
 sample's own newest-first order and the search box filters it in Python.
 """
 
-from __future__ import annotations
-
-from typing import NamedTuple
+from collections import namedtuple
 
 import cui
 
-from _common import BACKGROUND, DANGER, FOREGROUND, SUCCESS, SURFACE_MUTED, TEXT_SECONDARY, main
+from _common import BACKGROUND, DANGER, FOREGROUND, SUCCESS, SURFACE_MUTED, TEXT_SECONDARY, run
 
 
-class Order(NamedTuple):
-    id: str
-    customer: str
-    email: str
-    date: str
-    status: str
-    tone: int
-    amount: float
+Order = namedtuple("Order", "id customer email date status tone amount")
 
 
 ORDERS = (
@@ -56,7 +47,7 @@ SOURCE_SHARE = (42, 26, 18, 14)
 
 
 class State:
-    def __init__(self) -> None:
+    def __init__(self):
         self.nav = 0
         self.range = 1
         self.search = ""
@@ -67,18 +58,18 @@ class State:
         self.drawer = False
 
 
-def compact(ui: cui.UI) -> bool:
+def compact(ui):
     return ui.context.size[0] < 760
 
 
-def nav_items(ui: cui.UI, state: State) -> None:
+def nav_items(ui, state):
     for index, (label, icon, badge) in enumerate(NAV_ITEMS):
         if ui.nav_item(label, icon=icon, selected=state.nav == index, badge=badge):
             state.nav = index
             state.drawer = False
 
 
-def sidebar(ui: cui.UI, state: State) -> None:
+def sidebar(ui, state):
     with ui.column(width=cui.Size.px(232), height=cui.Size.FILL, bg=SURFACE_MUTED, pad=12, gap=2):
         with ui.row(gap=10, pad_x=8, pad_top=6, pad_bottom=16):
             with ui.box(width=cui.Size.px(26), height=cui.Size.px(26), radius=7, bg=FOREGROUND,
@@ -93,7 +84,7 @@ def sidebar(ui: cui.UI, state: State) -> None:
             ui.text("To the account ending 4417 on Nov 8.", size=12, color=TEXT_SECONDARY)
 
 
-def topbar(ui: cui.UI, state: State) -> None:
+def topbar(ui, state):
     narrow = compact(ui)
     with ui.row(gap=8 if narrow else 12, pad_x=12 if narrow else 32, pad_y=14, width=cui.Size.FILL):
         if narrow and ui.icon_button(cui.Icon.MENU, tooltip="Menu"):
@@ -110,7 +101,7 @@ def topbar(ui: cui.UI, state: State) -> None:
             ui.set_theme(cui.ThemeMode.DARK if state.dark else cui.ThemeMode.LIGHT)
         ui.icon_button(cui.Icon.BELL, tooltip="Notifications")
 
-        def account_menu(menu_ui: cui.UI) -> None:
+        def account_menu(menu_ui):
             menu_ui.menu_label("nora@larkspur.co")
             menu_ui.menu_item("Profile", icon=cui.Icon.USER)
             menu_ui.menu_item("Billing", icon=cui.Icon.CREDIT_CARD)
@@ -122,7 +113,7 @@ def topbar(ui: cui.UI, state: State) -> None:
                 placement=cui.Placement.BOTTOM_END, body=account_menu)
 
 
-def kpi(ui: cui.UI, label: str, value: str, change: str, good: bool) -> None:
+def kpi(ui, label, value, change, good):
     with ui.column(width=cui.Size.grow(1), pad_x=22, gap=6):
         ui.text(label, size=13, color=TEXT_SECONDARY)
         # the figures roll when the range changes
@@ -130,7 +121,7 @@ def kpi(ui: cui.UI, label: str, value: str, change: str, good: bool) -> None:
         ui.text(change, size=12, color=SUCCESS if good else DANGER)
 
 
-def content(ui: cui.UI, state: State) -> None:
+def content(ui, state):
     narrow = compact(ui)
 
     with ui.row(gap=12, wrap=True, width=cui.Size.FILL):
@@ -226,7 +217,7 @@ def content(ui: cui.UI, state: State) -> None:
             state.page = ui.pagination("pages", 215, page=state.page)
 
 
-def frame(ui: cui.UI, state: State) -> None:
+def frame(ui, state):
     if ui.shortcut(cui.Mod.PRIMARY, cui.Key.KEY_K):
         state.palette = True
 
@@ -244,7 +235,7 @@ def frame(ui: cui.UI, state: State) -> None:
                            fade_edges=True):
                 content(ui, state)
 
-    def drawer_body(sheet_ui: cui.UI) -> None:
+    def drawer_body(sheet_ui):
         nav_items(sheet_ui, state)
 
     still_open = ui.sheet("Larkspur Supply", open=state.drawer, side=cui.Side.LEFT, size=280,
@@ -263,5 +254,5 @@ def frame(ui: cui.UI, state: State) -> None:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(frame, State(), title="Larkspur Dashboard", width=1360, height=900,
+    raise SystemExit(run(frame, State(), title="Larkspur Dashboard", width=1360, height=900,
                           accent=cui.Accent.BLUE))

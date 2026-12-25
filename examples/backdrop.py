@@ -9,8 +9,6 @@ background and the plain opaque window.  ``CUI_BACKDROP=...`` picks one at
 startup and ``CUI_CUSTOM_TITLE_BAR=1`` starts with the app-drawn title bar.
 """
 
-from __future__ import annotations
-
 import os
 
 import cui
@@ -45,30 +43,30 @@ _ENV = {
 
 
 class State:
-    def __init__(self) -> None:
+    def __init__(self):
         self.requested = _ENV.get(os.environ.get("CUI_BACKDROP", "window"), cui.WindowBackdrop.WINDOW)
-        self.app: cui.App | None = None
+        self.app = None
         self.opacity = 191
         self.caption_unavailable = False
 
     @property
-    def current(self) -> int:
+    def current(self):
         return self.app.backdrop if self.app is not None else self.requested
 
     @property
-    def custom(self) -> bool:
-        return bool(self.app is not None and self.app.custom_title_bar)
+    def custom(self):
+        return self.app is not None and self.app.custom_title_bar
 
     @property
-    def win32(self) -> bool:
+    def win32(self):
         return self.app is not None and self.app.backend == "win32"
 
 
-def _mode(state: State, mode: int) -> int:
+def _mode(state, mode):
     return cui.ButtonVariant.PRIMARY if state.current == mode else cui.ButtonVariant.DEFAULT
 
 
-def frame(ui: cui.UI, state: State) -> None:
+def frame(ui, state):
     app = state.app
     current = state.current
     custom = state.custom
@@ -122,11 +120,11 @@ def frame(ui: cui.UI, state: State) -> None:
                 "Custom title bar", selected=custom, tooltip="Toggle native or custom title bar", shortcut="T"
             ):
                 toggle_caption = True
-        ui.text(f"Current: {_NAMES.get(current, 'Opaque')} (press 1-7)")
+        ui.text(f"Current: {_NAMES[current]} (press 1-7)")
         if state.caption_unavailable:
             ui.secondary("The native title bar is unavailable in this mode.")
         if state.requested != current:
-            ui.text(f"Requested: {_NAMES.get(state.requested, 'Opaque')} (not active)")
+            ui.text(f"Requested: {_NAMES[state.requested]} (not active)")
         if current == cui.WindowBackdrop.TRANSLUCENT:
             state.opacity = ui.slider("Opacity", value=float(state.opacity), minimum=0.0, maximum=255.0, format="%.0f")
             if app is not None:
@@ -149,7 +147,7 @@ def frame(ui: cui.UI, state: State) -> None:
             ui.context.request_redraw()
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv=None):
     args = parse_args(argv)
     state = State()
     title = "CUI backdrop"
@@ -169,12 +167,10 @@ def main(argv: list[str] | None = None) -> int:
         backdrop_opacity=191,
     )
     state.app = app
-    try:
-        ui = cui.UI(app.context)
-        while app.frame():
-            frame(ui, state)
-    finally:
-        app.close()
+    ui = cui.UI(app.context)
+    while app.frame():
+        frame(ui, state)
+    app.close()
     return 0
 
 

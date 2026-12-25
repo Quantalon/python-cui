@@ -7,20 +7,18 @@ A column, a heading, a switch and a button: the state lives in a plain Python
 object and the frame function reads and writes it.
 """
 
-from __future__ import annotations
-
 import cui
 
-from _common import main
+from _common import run
 
 
 class State:
-    def __init__(self) -> None:
+    def __init__(self):
         self.notifications = True
         self.clicks = 0
 
 
-def frame(ui: cui.UI, state: State) -> None:
+def frame(ui, state):
     with ui.column(pad=32, gap=16, width=cui.Size.FILL):
         ui.heading("Hello, CUI", level=2)
         ui.secondary("A native window, a few components and no dependencies.")
@@ -32,4 +30,4 @@ def frame(ui: cui.UI, state: State) -> None:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(frame, State(), title="Hello", width=420, height=300))
+    raise SystemExit(run(frame, State(), title="Hello", width=420, height=300))

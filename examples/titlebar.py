@@ -10,13 +10,11 @@ search field, actions and the window buttons.  ``--system-frame`` keeps the
 system title bar (the same bars show without window buttons).
 """
 
-from __future__ import annotations
-
 import sys
 
 import cui
 
-from _common import TEXT_MUTED, parse_args, run
+from _common import TEXT_MUTED, run
 
 
 PAGES = ("Home", "Inbox", "Starred")
@@ -24,14 +22,14 @@ PAGE_ICONS = (cui.Icon.HOUSE, cui.Icon.INBOX, cui.Icon.STAR)
 
 
 class State:
-    def __init__(self) -> None:
+    def __init__(self):
         self.query = ""
         self.page = 0
         self.sidebar = True
         self.own_frame = False
 
 
-def sidebar_button(ui: cui.UI, state: State) -> None:
+def sidebar_button(ui, state):
     if ui.icon_button(
         cui.Icon.PANEL_LEFT,
         size=cui.ControlSize.SM,
@@ -40,7 +38,7 @@ def sidebar_button(ui: cui.UI, state: State) -> None:
         state.sidebar = not state.sidebar
 
 
-def sidebar(ui: cui.UI, state: State) -> None:
+def sidebar(ui, state):
     with ui.column(width=cui.Size.px(220), height=cui.Size.FILL, bg=cui.Color.token(cui.Token.SURFACE_MUTED)):
         with ui.title_bar(
             "side",
@@ -58,7 +56,7 @@ def sidebar(ui: cui.UI, state: State) -> None:
     ui.separator()
 
 
-def frame(ui: cui.UI, state: State) -> None:
+def frame(ui, state):
     with ui.row(width=cui.Size.FILL, height=cui.Size.FILL):
         if state.sidebar:
             sidebar(ui, state)
@@ -105,13 +103,12 @@ def frame(ui: cui.UI, state: State) -> None:
                 ui.text(state.query or hint, color=TEXT_MUTED)
 
 
-def main() -> int:
+def main():
     argv = sys.argv[1:]
     system_frame = "--system-frame" in argv
     fixed_size = "--fixed-size" in argv
     software = "--software" in argv
     rest = [arg for arg in argv if arg not in ("--system-frame", "--fixed-size", "--software")]
-    parse_args(rest)  # validate the shared --shot/--dark/--light/--frames options
     state = State()
     state.own_frame = sys.platform == "win32" and not system_frame
     return run(

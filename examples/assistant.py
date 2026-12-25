@@ -14,8 +14,6 @@ only one; ``context_meter`` ignores ``parts``; ``response_actions`` ignores
 ``vote``.
 """
 
-from __future__ import annotations
-
 import cui
 
 from _common import (
@@ -27,7 +25,7 @@ from _common import (
     TEXT_MUTED,
     TEXT_SECONDARY,
     TRANSPARENT,
-    main,
+    run,
 )
 
 MODELS = (
@@ -72,7 +70,7 @@ SUGGESTIONS = (
 
 
 class State:
-    def __init__(self) -> None:
+    def __init__(self):
         self.chat = 0
         self.draft = "Now compare these numbers with last quarter."
         self.asked = ""
@@ -86,7 +84,7 @@ class State:
         self.drawer = False
 
 
-def sidebar(ui: cui.UI, state: State, drawer: bool) -> None:
+def sidebar(ui, state, drawer):
     with ui.column(
         width=cui.Size.FILL if drawer else cui.Size.px(264),
         height=cui.Size.FILL,
@@ -140,7 +138,7 @@ def sidebar(ui: cui.UI, state: State, drawer: bool) -> None:
         with ui.box(height=cui.Size.px(6)):
             pass
 
-        def menu_body(ui: cui.UI) -> None:
+        def menu_body(ui):
             ui.menu_item("Settings", icon=cui.ICON_SETTINGS)
             ui.menu_item("Keyboard shortcuts", icon=cui.ICON_KEYBOARD)
             ui.menu_separator()
@@ -149,11 +147,11 @@ def sidebar(ui: cui.UI, state: State, drawer: bool) -> None:
         ui.user_menu("Mara Quinn", body=menu_body, detail="mara@muse.dev", status="online")
 
 
-def answer_block(ui: cui.UI, state: State, key: str, t: float, live: bool) -> None:
+def answer_block(ui, state, key, t, live):
     with ui.id(key):
         thinking = live and t < 2.6
 
-        def reasoning_body(ui: cui.UI) -> None:
+        def reasoning_body(ui):
             ui.text(
                 "This is about perceived speed. Two parts: how little work a frame does, and how fast input "
                 "reaches the screen.",
@@ -209,7 +207,7 @@ def answer_block(ui: cui.UI, state: State, key: str, t: float, live: bool) -> No
                     ui.toast("Link copied", tone=cui.Tone.SUCCESS)
 
 
-def conversation(ui: cui.UI, state: State) -> None:
+def conversation(ui, state):
     now = ui.context.time
     t = float(now - state.started) if state.started >= 0 else 99.0
 
@@ -295,7 +293,7 @@ def conversation(ui: cui.UI, state: State) -> None:
             ui.context.request_redraw()
 
 
-def side_panel(ui: cui.UI, state: State) -> None:
+def side_panel(ui, state):
     now = ui.context.time
     t = float(now - state.started) if state.asked_once and state.started >= 0 else 99.0
 
@@ -346,7 +344,7 @@ def side_panel(ui: cui.UI, state: State) -> None:
             state.draft = SUGGESTIONS[pick].title
 
 
-def frame(ui: cui.UI, state: State) -> None:
+def frame(ui, state):
     width = ui.context.size[0]
     state.narrow = width < 760
     if not state.narrow:
@@ -361,7 +359,7 @@ def frame(ui: cui.UI, state: State) -> None:
             ui.separator()
             side_panel(ui, state)
 
-    def drawer_body(ui: cui.UI) -> None:
+    def drawer_body(ui):
         sidebar(ui, state, True)
 
     still_open = ui.sheet(
@@ -372,6 +370,6 @@ def frame(ui: cui.UI, state: State) -> None:
 
 if __name__ == "__main__":
     raise SystemExit(
-        main(frame, State(), title="Muse", width=1440, height=900,
-             theme=cui.ThemeMode.DARK, accent=cui.Accent.NEUTRAL)
+        run(frame, State(), title="Muse", width=1440, height=900,
+            theme=cui.ThemeMode.DARK, accent=cui.Accent.NEUTRAL)
     )

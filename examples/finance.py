@@ -7,8 +7,6 @@ Top navigation, a balance chart, a painted payment card, budgets, savings
 goals and recent transactions, dark with the green accent.
 """
 
-from __future__ import annotations
-
 import cui
 
 from _common import (
@@ -21,7 +19,7 @@ from _common import (
     TEXT_MUTED,
     TEXT_SECONDARY,
     TRANSPARENT,
-    main,
+    run,
 )
 
 TABS = ["Overview", "Accounts", "Payments", "Cards", "Insights"]
@@ -79,7 +77,7 @@ TONE_TOKENS = [
 
 
 class State:
-    def __init__(self) -> None:
+    def __init__(self):
         self.tab = 0
         self.range = 2
         self.card = 0
@@ -88,14 +86,14 @@ class State:
         self.search = ""
 
 
-def compact(ui: cui.UI) -> bool:
+def compact(ui):
     return ui.context.size[0] < 900
 
 
 # --- the payment card ----------------------------------------------------
 
 
-def paint_card(ui: cui.UI, r: cui.Rect, frozen: bool) -> None:
+def paint_card(ui, r, frozen):
     rad = 18.0
     ui.draw_shadow(r, 32, -6, (0, 16), cui.Color.rgba(0x00000080), radius=rad)
     ui.draw_rect_gradient(r, cui.Color.rgb(0x1F6F5C), cui.Color.rgb(0x0B2A24), radius=rad)
@@ -131,7 +129,7 @@ def paint_card(ui: cui.UI, r: cui.Rect, frozen: bool) -> None:
 # --- pieces --------------------------------------------------------------
 
 
-def topbar(ui: cui.UI, s: State) -> None:
+def topbar(ui, s):
     narrow = compact(ui)
     with ui.row(width=cui.Size.FILL, pad_x=16 if narrow else 32, pad_top=14,
                 gap=12 if narrow else 28, align=cui.Align.CENTER):
@@ -154,7 +152,7 @@ def topbar(ui: cui.UI, s: State) -> None:
             s.tab = ui.tabs("nav", TABS, index=s.tab)
 
 
-def balance_card(ui: cui.UI, s: State) -> None:
+def balance_card(ui, s):
     with ui.card(gap=18, width=cui.Size.grow(2), min_width=300):
         with ui.row(width=cui.Size.FILL, align=cui.Align.START, wrap=True, gap=12):
             with ui.column(gap=6, width=cui.Size.FILL, min_width=240):
@@ -174,7 +172,7 @@ def balance_card(ui: cui.UI, s: State) -> None:
                       no_legend=True)
 
 
-def card_panel(ui: cui.UI, s: State) -> None:
+def card_panel(ui, s):
     with ui.card(gap=18, width=cui.Size.grow(1), min_width=280):
         with ui.row(width=cui.Size.FILL, align=cui.Align.CENTER):
             ui.label("My cards")
@@ -196,8 +194,8 @@ def card_panel(ui: cui.UI, s: State) -> None:
             s.frozen = ui.switch("##freeze", value=s.frozen)
 
 
-def spending_card(ui: cui.UI) -> None:
-    def options(menu_ui: cui.UI) -> None:
+def spending_card(ui):
+    def options(menu_ui):
         menu_ui.menu_item("Export CSV", icon=cui.Icon.DOWNLOAD)
         menu_ui.menu_item("Edit categories", icon=cui.Icon.TAG)
 
@@ -212,7 +210,7 @@ def spending_card(ui: cui.UI) -> None:
                        height=150, format="$%.0f")
 
 
-def budgets_card(ui: cui.UI) -> None:
+def budgets_card(ui):
     with ui.card(gap=16, width=cui.Size.grow(1), min_width=260):
         with ui.row(width=cui.Size.FILL, align=cui.Align.CENTER):
             with ui.column(gap=2, width=cui.Size.FILL):
@@ -235,7 +233,7 @@ def budgets_card(ui: cui.UI) -> None:
                     ui.progress(min(value, 1.0), height=6, tone=tone)
 
 
-def goals_card(ui: cui.UI) -> None:
+def goals_card(ui):
     with ui.card(gap=18, width=cui.Size.grow(1), min_width=260):
         with ui.row(width=cui.Size.FILL, align=cui.Align.CENTER):
             with ui.column(gap=2, width=cui.Size.FILL):
@@ -251,7 +249,7 @@ def goals_card(ui: cui.UI) -> None:
                         ui.text(amount, size=11, color=TEXT_MUTED)
 
 
-def tone_icon(ui: cui.UI, icon: str, tone: int) -> None:
+def tone_icon(ui, icon, tone):
     color = ui.token_color(TONE_TOKENS[tone])
     with ui.box(width=cui.Size.px(38), height=cui.Size.px(38), radius=12,
                 bg=ui.api.alpha(color, 0.14), dir=cui.Dir.STACK,
@@ -259,7 +257,7 @@ def tone_icon(ui: cui.UI, icon: str, tone: int) -> None:
         ui.icon(icon, 16, color)
 
 
-def transactions_card(ui: cui.UI) -> None:
+def transactions_card(ui):
     with ui.card(gap=6, width=cui.Size.grow(2)):
         with ui.row(width=cui.Size.FILL, pad_bottom=8, align=cui.Align.CENTER):
             with ui.column(gap=2, width=cui.Size.FILL):
@@ -283,7 +281,7 @@ def transactions_card(ui: cui.UI) -> None:
                             color=SUCCESS if amount > 0 else FOREGROUND)
 
 
-def frame(ui: cui.UI, state: State) -> None:
+def frame(ui, state):
     if ui.shortcut(cui.Mod.PRIMARY, cui.Key.KEY_K):
         state.palette = True
     with ui.column(width=cui.Size.FILL, height=cui.Size.FILL, bg=BACKGROUND):
@@ -321,5 +319,5 @@ def frame(ui: cui.UI, state: State) -> None:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(frame, State(), title="Halden", width=1440, height=940,
+    raise SystemExit(run(frame, State(), title="Halden", width=1440, height=940,
                           theme=cui.ThemeMode.DARK, accent=cui.Accent.GREEN))

@@ -13,12 +13,8 @@ The offscreen path needs no window, display or GPU: CUI's software renderer
 draws into memory and :meth:`cui.Context.screenshot` writes the PNG.
 """
 
-from __future__ import annotations
-
 import argparse
-import os
-import sys
-from typing import Any, Callable
+from pathlib import Path
 
 import cui
 
@@ -45,7 +41,7 @@ SCRIM = cui.Color.token(cui.Token.SCRIM)
 TRANSPARENT = cui.Color(0, 0, 0, 0)
 
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Run a PYCUI example.")
     parser.add_argument("--shot", metavar="PNG", help="render offscreen to this PNG instead of opening a window")
     parser.add_argument("--frames", type=int, default=3, help="frames rendered before the screenshot (default: 3)")
@@ -55,46 +51,40 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def run(
-    frame: Callable[..., None],
-    state: Any,
+    frame,
+    state,
     *,
-    title: str,
-    width: int,
-    height: int,
-    theme: int | None = None,
-    accent: int | None = None,
-    argv: list[str] | None = None,
-    **desc: Any,
-) -> int:
+    title,
+    width,
+    height,
+    theme=cui.ThemeMode.LIGHT,
+    accent=cui.Accent.NEUTRAL,
+    argv=None,
+    **desc,
+):
     """Run ``frame(ui, state)`` in a window, or render it to a PNG.
 
     ``theme`` and ``accent`` are the example's defaults; ``--dark`` / ``--light``
     override the theme.  Extra keyword arguments go to :class:`cui.App`.
     """
     args = parse_args(argv)
-    if theme is None:
-        theme = cui.ThemeMode.LIGHT
-    if accent is None:
-        accent = cui.Accent.NEUTRAL
     if args.dark:
         theme = cui.ThemeMode.DARK
     elif args.light:
         theme = cui.ThemeMode.LIGHT
 
     if args.shot:
-        path = args.shot
-        parent = os.path.dirname(os.path.abspath(path))
-        if parent:
-            os.makedirs(parent, exist_ok=True)
+        path = Path(args.shot)
+        path.parent.mkdir(parents=True, exist_ok=True)
         renderer = cui.SoftwareRenderer()
         context = cui.Context.create(renderer=renderer, theme=theme, accent=accent)
         context.set_viewport(width, height, 1.0)
         ui = cui.UI(context)
-        for _ in range(max(1, args.frames)):
+        for _ in range(args.frames):
             context.begin_frame()
             frame(ui, state)
             context.end_frame()
-        context.screenshot(path)
+        context.screenshot(str(path))
         print(f"{context.draw_data()} -> {path}")
         return 0
 
@@ -102,8 +92,3 @@ def run(
     app.run(lambda ui: frame(ui, state), title=title, width=width, height=height,
             theme=theme, accent=accent, **desc)
     return 0
-
-
-def main(frame: Callable[..., None], state: Any, **options: Any) -> int:
-    """Entry point for an example's ``__main__`` block."""
-    return run(frame, state, argv=sys.argv[1:], **options)

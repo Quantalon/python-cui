@@ -8,10 +8,8 @@ with properties and activity.  Dark by default.  Narrower windows open the
 detail in a sheet, and a phone keeps the sidebar in a drawer.
 """
 
-from __future__ import annotations
-
+from collections import namedtuple
 import math
-from typing import NamedTuple
 
 import cui
 
@@ -22,7 +20,7 @@ from _common import (
     TEXT_MUTED,
     TEXT_SECONDARY,
     TRANSPARENT,
-    main,
+    run,
 )
 
 ST_BACKLOG, ST_TODO, ST_PROGRESS, ST_REVIEW, ST_DONE = range(5)
@@ -30,15 +28,7 @@ PRI_NONE, PRI_LOW, PRI_MEDIUM, PRI_HIGH, PRI_URGENT = range(5)
 TAU = 6.2831853
 
 
-class Issue(NamedTuple):
-    key: str
-    title: str
-    assignee: str
-    date: str
-    status: int
-    priority: int
-    labels: tuple[str | None, str | None]
-    label_tones: tuple[int, int]
+Issue = namedtuple("Issue", "key title assignee date status priority labels label_tones")
 
 
 ISSUES = (
@@ -77,7 +67,7 @@ COMMANDS = (
 
 
 class State:
-    def __init__(self) -> None:
+    def __init__(self):
         self.nav = 6
         self.tab = 0
         self.selected = 0
@@ -87,12 +77,12 @@ class State:
         self.panes = 3
         self.drawer = False
         self.sheet = False
-        self.row_hover: dict[int, bool] = {}
+        self.row_hover = {}
 
 
 # --- custom glyphs -------------------------------------------------------
 
-def _paint_status(ui: cui.UI, status: int, r: cui.Rect) -> None:
+def _paint_status(ui, status, r):
     c = (r.x + r.w / 2, r.y + r.h / 2)
     rad = 6.5
     with ui.clip(r):
@@ -121,12 +111,12 @@ def _paint_status(ui: cui.UI, status: int, r: cui.Rect) -> None:
             ui.draw_icon(cui.Icon.CHECK, r, 10, ui.token_color(cui.Token.ACCENT_FOREGROUND))
 
 
-def status_icon(ui: cui.UI, id: str, status: int) -> None:
+def status_icon(ui, id, status):
     ui.canvas(id, cui.Size.px(16), cui.Size.px(16),
               lambda r: _paint_status(ui, status, r))
 
 
-def _paint_priority(ui: cui.UI, priority: int, r: cui.Rect) -> None:
+def _paint_priority(ui, priority, r):
     on = ui.token_color(cui.Token.TEXT_SECONDARY)
     off = on.with_alpha(int(on.a * 0.3 + 0.5))
     with ui.clip(r):
@@ -149,13 +139,13 @@ def _paint_priority(ui: cui.UI, priority: int, r: cui.Rect) -> None:
                          on if i < priority else off, 1)
 
 
-def priority_icon(ui: cui.UI, id: str, priority: int) -> None:
+def priority_icon(ui, id, priority):
     ui.canvas(id, cui.Size.px(16), cui.Size.px(16),
               lambda r: _paint_priority(ui, priority, r))
 
 
 # A full-width hover/selection background behind a row of components.
-def _paint_row(ui: cui.UI, hovered: bool, selected: bool, radius: float, r: cui.Rect) -> None:
+def _paint_row(ui, hovered, selected, radius, r):
     if selected:
         col = ui.token_color(cui.Token.ACTIVE)
     elif hovered:
@@ -166,11 +156,10 @@ def _paint_row(ui: cui.UI, hovered: bool, selected: bool, radius: float, r: cui.
         ui.draw_rect(r, col, radius)
 
 
-def row_background(ui: cui.UI, state: State, index: int, selected: bool,
-                   radius: float) -> bool:
+def row_background(ui, state, index, selected, radius):
     hovered = state.row_hover.get(index, False)
 
-    def paint(r: cui.Rect) -> None:
+    def paint(r):
         _paint_row(ui, hovered, selected, radius, r)
 
     res = ui.canvas("bg", cui.Size.FILL, cui.Size.FILL, paint)
@@ -180,7 +169,7 @@ def row_background(ui: cui.UI, state: State, index: int, selected: bool,
 
 # --- panes ---------------------------------------------------------------
 
-def sidebar(ui: cui.UI, state: State, drawer: bool) -> None:
+def sidebar(ui, state, drawer):
     with ui.column(width=cui.Size.FILL if drawer else cui.Size.px(240),
                    height=cui.Size.FILL,
                    bg=TRANSPARENT if drawer else SURFACE_MUTED,
@@ -240,7 +229,7 @@ def sidebar(ui: cui.UI, state: State, drawer: bool) -> None:
             ui.icon_button(cui.Icon.SETTINGS, size=cui.ControlSize.SM, tooltip="Settings")
 
 
-def issue_row(ui: cui.UI, state: State, index: int) -> None:
+def issue_row(ui, state, index):
     it = ISSUES[index]
     with ui.id(index):
         with ui.box(dir=cui.Dir.STACK, width=cui.Size.FILL, height=cui.Size.px(44)):
@@ -263,7 +252,7 @@ def issue_row(ui: cui.UI, state: State, index: int) -> None:
                 ui.avatar(it.assignee, size=22)
 
 
-def issue_list(ui: cui.UI, state: State) -> None:
+def issue_list(ui, state):
     with ui.column(width=cui.Size.FILL, height=cui.Size.FILL):
         phone = state.panes == 1
         with ui.row(width=cui.Size.FILL, pad_x=12 if phone else 24, pad_y=14,
@@ -309,11 +298,11 @@ def issue_list(ui: cui.UI, state: State) -> None:
                         issue_row(ui, state, i)
 
 
-def property_label(ui: cui.UI, name: str) -> None:
+def property_label(ui, name):
     ui.text(name, size=13, color=TEXT_SECONDARY, width=cui.Size.px(96), nowrap=True)
 
 
-def detail(ui: cui.UI, state: State, in_sheet: bool) -> None:
+def detail(ui, state, in_sheet):
     it = ISSUES[state.selected]
     with ui.column(width=cui.Size.FILL if in_sheet else cui.Size.px(380),
                    height=cui.Size.FILL,
@@ -328,7 +317,7 @@ def detail(ui: cui.UI, state: State, in_sheet: bool) -> None:
                                   tooltip="Unsubscribe" if state.subscribed else "Subscribe"):
                     state.subscribed = not state.subscribed
 
-                def more_menu(ui: cui.UI) -> None:
+                def more_menu(ui):
                     ui.menu_item("Copy link", icon=cui.Icon.LINK, shortcut="Ctrl L")
                     ui.menu_item("Duplicate", icon=cui.Icon.COPY)
                     ui.menu_separator()
@@ -390,7 +379,7 @@ def detail(ui: cui.UI, state: State, in_sheet: bool) -> None:
             ui.icon_button(cui.Icon.SEND, variant=cui.ButtonVariant.PRIMARY, tooltip="Send")
 
 
-def frame(ui: cui.UI, state: State) -> None:
+def frame(ui, state):
     if ui.shortcut(cui.Mod.PRIMARY, cui.Key.KEY_K):
         state.palette = True
     vw = ui.context.size[0]
@@ -424,5 +413,5 @@ def frame(ui: cui.UI, state: State) -> None:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(frame, State(), title="Orbit", width=1440, height=900,
+    raise SystemExit(run(frame, State(), title="Orbit", width=1440, height=900,
                           theme=cui.ThemeMode.DARK, accent=cui.Accent.NEUTRAL))

@@ -11,13 +11,11 @@ instrument components together: a dot-matrix chart with annotations, an event
 track under it, readouts and a dot-matrix display.
 """
 
-from __future__ import annotations
-
 import math
 
 import cui
 
-from _common import BACKGROUND, TEXT_MUTED, main
+from _common import BACKGROUND, TEXT_MUTED, run
 
 MAX_CUPS = 12
 SAMPLES = 145  # every 10 minutes from 06:00 to 06:00
@@ -30,12 +28,12 @@ HALF_LIFE = 5.0
 
 
 class State:
-    def __init__(self) -> None:
+    def __init__(self):
         self.cups = [8.0, 10.75, 12.25]
         self.selected = 2
 
 
-def cup_level(t: float) -> float:
+def cup_level(t):
     """One cup's caffeine at ``t`` hours after drinking it."""
     if t <= 0:
         return 0.0
@@ -44,16 +42,16 @@ def cup_level(t: float) -> float:
     return CUP_MG * ka / (ka - ke) * (math.exp(-ke * t) - math.exp(-ka * t))
 
 
-def level_at(cups: list[float], at: float) -> float:
+def level_at(cups, at):
     return sum(cup_level(at - cup) for cup in cups)
 
 
-def clock_text(hours: float) -> str:
+def clock_text(hours):
     minutes = int(round(hours * 60)) % (24 * 60)
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
-def frame(ui: cui.UI, state: State) -> None:
+def frame(ui, state):
     count = len(state.cups)
 
     # The model: every cup's curve, the total's peak and what is left at bedtime.
@@ -145,5 +143,5 @@ def frame(ui: cui.UI, state: State) -> None:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(frame, State(), title="Caffeine", width=900, height=700,
+    raise SystemExit(run(frame, State(), title="Caffeine", width=900, height=700,
                           theme=cui.ThemeMode.DARK, accent=cui.Accent.BLUE))
