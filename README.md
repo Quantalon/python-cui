@@ -6,7 +6,7 @@
 自带软件渲染器与 Win32 / Cocoa / X11 / SDL2 / GLFW 窗口后端）。PYCUI 把它做成一个可以直接
 `import cui` 的 Python 包：界面由 C 绘制，逻辑写在 Python 里。
 
-当前版本跟随 vendored 的 **CUI 1.6.0**：python-cui 的版本是 `1.6.0.0`
+当前版本跟随 vendored 的 **CUI 1.6.0**：python-cui 的版本是 `1.6.0.2`
 （`cui.__version__`），`cui.CUI_VERSION` 是 `1.6.0`。子模块升级到新的 minor 版本后，
 重新生成封装、构建并跑测试即可；`tests/test_generated.py` 会检查三者一致。
 
